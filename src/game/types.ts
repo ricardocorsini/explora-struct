@@ -1,7 +1,7 @@
 import type { Attempt } from './attempts';
 import type { ImportInfo } from '../import/units';
 export type Phase =
-  'import' | 'loading' | 'menu' | 'playing' | 'paused' | 'won' | 'placing' | 'fatal';
+  'import' | 'loading' | 'menu' | 'playing' | 'paused' | 'won' | 'lost' | 'placing' | 'fatal';
 export type Mode = 'game' | 'tour';
 export interface View {
   phase: Phase;

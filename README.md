@@ -48,6 +48,8 @@ Nos modos Passeio e Desafio, o HUD mostra a fração do material original que de
 
 No IFC, a medição usa as classes de elementos de construção e estrutura, incluindo paredes, lajes, vigas, pilares, fundações e escadas. No GLB, considera a geometria jogável visível e ignora objetos marcados com `extras.decorativo: true` ou `extras.structural: false`. O pulso das sentinelas e relés preserva o material. A tela inicial mostra o dano da última tentativa. As últimas 100 tentativas ficam neste navegador, com o modelo, modo, horário de término e volumes.
 
+O dano pode chegar a **60%** em ambos os modos. Acima desse valor, o cronômetro para e a tentativa termina em derrota, mesmo que o último relé seja ativado na mesma jogada. A pausa, o drone e o retorno ao checkpoint preservam o dano. **Tentar novamente** restaura a estrutura original e reinicia no ponto de partida da fase, com o cronômetro e o dano zerados.
+
 ### Controles
 
 | Ação | Teclado e mouse | Controle com layout PlayStation |

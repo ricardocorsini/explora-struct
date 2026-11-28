@@ -2,7 +2,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { BoxGeometry, PlaneGeometry, Group, Mesh } from 'three';
 import { StructuralDamage, structuralMesh, watchStructure } from '../src/game/damage.ts';
-import { readAttempts, saveAttempt, attemptsKey } from '../src/game/attempts.ts';
+import { readAttempts, resolveOutcome, saveAttempt, attemptsKey } from '../src/game/attempts.ts';
+
+test('o limite usa o dano sem arredondar e admite exatamente 60%', () => {
+  for (const percent of [null, 0, 59.99, 59.9999, 60]) {
+    assert.equal(resolveOutcome(percent, null), null);
+    assert.equal(resolveOutcome(percent, 'concluída'), 'concluída');
+  }
+  for (const percent of [60.0001, 60.01, 100]) {
+    for (const fallback of [null, 'interrompida', 'concluída']) {
+      assert.equal(resolveOutcome(percent, fallback), 'derrota estrutural');
+    }
+  }
+});
 
 function box(x, width = 1) {
   return new BoxGeometry(width, 2, 2).translate(x, 0, 0);
@@ -34,6 +46,19 @@ test('duas peças idênticas e separadas: um recorte remove metade, repetir cons
   assert.equal(damage.percent, 100);
   damage.measureRemaining(material(a, b));
   assert.equal(damage.percent, 0);
+});
+
+test('o último relé pode dar vitória com três de cinco lajes removidas, mas perde com quatro', () => {
+  const slabs = Array.from({ length: 5 }, (_, i) =>
+    new BoxGeometry(4, 0.5, 8).translate(5 * i, 0.25, 0),
+  );
+  const damage = new StructuralDamage(material(...slabs));
+  damage.measureRemaining(material(...slabs.slice(0, 2)));
+  assert.equal(damage.percent, 60);
+  assert.equal(resolveOutcome(damage.percent, 'concluída'), 'concluída');
+  damage.measureRemaining(material(slabs[0]));
+  assert.equal(damage.percent, 80);
+  assert.equal(resolveOutcome(damage.percent, 'concluída'), 'derrota estrutural');
 });
 
 test('vãos de origem e recortes sobrepostos somente contam o material que desapareceu', () => {

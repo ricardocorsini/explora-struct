@@ -1,6 +1,6 @@
 import * as T from 'three';
 import R from '@dimforge/rapier3d-compat';
-import { readAttempts, saveAttempt, type Attempt } from './attempts';
+import { readAttempts, resolveOutcome, saveAttempt, type Attempt } from './attempts';
 import { Scenery } from './scenery';
 import { Input } from './input';
 import { Player } from './player';
@@ -20,6 +20,8 @@ export class Game {
   private input: Input;
   private audio = new AudioFX();
   private level?: Level;
+  private sourceFile?: File;
+  private metresPerSourceUnit = 1;
   private player?: Player;
   private mission?: Mission;
   private disposed = false;
@@ -46,18 +48,22 @@ export class Game {
     return sample;
   }
 
-  private finishAttempt(outcome: Attempt['outcome']) {
+  private finishAttempt(fallback: 'concluída' | 'interrompida' | null) {
     if (!this.attemptActive || !this.level) return;
+    const damage = this.sampleDamage();
+    const outcome = resolveOutcome(damage.damagePercent, fallback);
+    if (!outcome) return;
     this.attemptActive = false;
     const row: Attempt = {
       model: this.view.model,
       mode: this.view.mode,
       outcome,
       endedAt: new Date().toISOString(),
-      ...this.sampleDamage(),
+      ...damage,
     };
     saveAttempt(row);
     this.patch({ lastAttempt: row });
+    return row;
   }
   private debt = 0;
   private clock = 0;
@@ -231,8 +237,9 @@ export class Game {
       else this.patch({ phase: this.returnTo, importInfo: null, busy: '', error: message });
     }
   }
-  private usePrepared(factor: number, play: boolean) {
-    const candidate = buildLevel(this.pending!, factor, this.renderer);
+  private usePrepared(factor: number, play: boolean, layout?: Level['layout']) {
+    const source = this.pending!;
+    const candidate = buildLevel(source, factor, this.renderer, layout);
     // A partir deste ponto a geometria pertence à fase, inclusive se a preparação falhar.
     this.pending = undefined;
     let player: Player | undefined, mission: Mission;
@@ -248,6 +255,8 @@ export class Game {
     this.finishAttempt('interrompida');
     this.releaseLevel();
     this.level = candidate;
+    this.sourceFile = source.sourceFile;
+    this.metresPerSourceUnit = factor;
     this.player = player;
     this.mission = mission;
     this.stage.scene.add(candidate.model, player.actor.root, mission.root);
@@ -273,7 +282,7 @@ export class Game {
       busy: '',
     });
     this.preview();
-    if (play) this.play();
+    if (play) this.startAttempt();
   }
   private releaseLevel() {
     if (!this.level) return;
@@ -330,10 +339,39 @@ export class Game {
     }
     if (this.audio.enabled) this.audio.play('start');
   }
-  play() {
-    if (!this.level || !this.mission || !this.player || this.view.phase === 'loading') return;
+  async play() {
+    const phase = this.view.phase;
+    if (!this.level || (phase !== 'menu' && phase !== 'won' && phase !== 'lost')) return;
     this.audio.unlock();
-    this.finishAttempt('interrompida');
+    if (this.level.measureDamage().removedVolume === 0) {
+      this.startAttempt();
+      return;
+    }
+    const layout = this.level.layout;
+    this.discardImport();
+    const request = new AbortController();
+    this.request = request;
+    this.patch({ phase: 'loading', busy: 'Restaurando a estrutura…', error: '' });
+    try {
+      const source = await prepareModel(this.sourceFile, request.signal);
+      if (request.signal.aborted) {
+        releaseObject(source.content);
+        return;
+      }
+      this.pending = source;
+      this.usePrepared(this.metresPerSourceUnit, true, layout);
+    } catch (err) {
+      if (request.signal.aborted) return;
+      this.discardImport();
+      this.patch({
+        phase,
+        busy: '',
+        error: err instanceof Error ? err.message : 'Falha ao restaurar a estrutura.',
+      });
+    }
+  }
+  private startAttempt() {
+    if (!this.level || !this.mission || !this.player) return;
     this.attemptActive = true;
     this.nextDamageCheck = 0;
     this.sampleDamage();
@@ -371,12 +409,30 @@ export class Game {
   }
   pause() {
     if (this.view.phase !== 'playing') return;
-    this.sampleDamage();
+    if (this.checkResult(false)) return;
     this.patch({ phase: 'paused', aim: false, target: false });
+    this.releaseControls();
+  }
+  private releaseControls() {
     if (this.player) this.player.scout.thrusting = false;
     this.audio.thruster(false);
     this.input.clear();
     if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
+  }
+  private checkResult(victory: boolean) {
+    const result = this.finishAttempt(victory ? 'concluída' : null);
+    if (!result) return false;
+    const won = result.outcome === 'concluída';
+    this.patch({
+      phase: won ? 'won' : 'lost',
+      seconds: Math.floor(this.elapsed),
+      hint: '',
+      aim: false,
+      target: false,
+    });
+    this.releaseControls();
+    this.audio.play(won ? 'win' : 'hit');
+    return true;
   }
   resume() {
     if (this.view.phase === 'paused') this.enter();
@@ -402,7 +458,8 @@ export class Game {
     }
     if (this.view.phase === 'playing') this.pause();
     else if (this.view.phase === 'paused') this.resume();
-    else if (this.view.phase === 'placing' || this.view.phase === 'won') this.menu();
+    else if (this.view.phase === 'placing' || this.view.phase === 'won' || this.view.phase === 'lost')
+      this.menu();
   }
   pickSpawn() {
     if (this.view.phase !== 'menu') return;
@@ -548,10 +605,6 @@ export class Game {
     const phase = this.view.phase;
     if (phase === 'playing') {
       const drone = player.scout;
-      if (this.clock >= this.nextDamageCheck) {
-        this.sampleDamage();
-        this.nextDamageCheck = this.clock + 0.5;
-      }
       if (this.input.toggleDrone) {
         this.input.toggleDrone = false;
         if (!mission.complete) this.toggleFlight(player);
@@ -598,14 +651,13 @@ export class Game {
         flightState: drone.thrusting ? 'thrust' : drone.grounded ? 'landed' : 'coast',
         target,
       });
-      if (mission.complete && game) {
-        this.winAt += dt;
-        if (this.winAt > 0.46) {
-          this.finishAttempt('concluída');
-          this.patch({ phase: 'won', hint: '', aim: false, target: false });
-          this.input.clear();
-          if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
-        }
+      const objectivesMet = game && mission.complete;
+      const lastRelayActivated = objectivesMet && this.winAt === 0;
+      if (objectivesMet) this.winAt += dt;
+      const victory = objectivesMet && this.winAt > 0.46;
+      if (this.clock >= this.nextDamageCheck || lastRelayActivated || victory) {
+        this.nextDamageCheck = this.clock + 0.5;
+        this.checkResult(victory);
       }
     } else if (phase === 'menu' || phase === 'placing') {
       if (phase === 'placing') {

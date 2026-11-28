@@ -409,6 +409,10 @@ button svg {
   letter-spacing: -0.024em;
   margin: 7px 0 14px;
 }
+.lost .dialog-accent {
+  color: #ff9075;
+  border-color: #ff907570;
+}
 .dialog p,
 .placing-head p {
   font-size: 15px;

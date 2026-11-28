@@ -43,6 +43,7 @@ function checkGlb(bytes: ArrayBuffer) {
     );
 }
 export interface PreparedModel {
+  sourceFile?: File;
   content: T.Group;
   bounds: T.Box3;
   info: ImportInfo;
@@ -139,7 +140,7 @@ export async function prepareModel(
     if (bounds.isEmpty() || !Number.isFinite(size.length()))
       throw Error('O arquivo não tem uma geometria 3D com dimensões válidas.');
     info.dimensions = [size.x, size.z, size.y];
-    return { content, bounds, info, original: !file };
+    return { content, bounds, info, original: !file, sourceFile: file };
   } catch (err) {
     if (content) releaseObject(content);
     throw err;

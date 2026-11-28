@@ -1,9 +1,14 @@
 export const attemptsKey = 'explorastruct.tentativas.v1';
+export const damageLimit = 60;
+type OrdinaryOutcome = 'concluída' | 'interrompida';
+export function resolveOutcome(damagePercent: number | null, fallback: OrdinaryOutcome | null) {
+  return damagePercent !== null && damagePercent > damageLimit ? 'derrota estrutural' : fallback;
+}
 export interface Attempt {
   model: string;
   mode: 'game' | 'tour';
   endedAt: string;
-  outcome: 'concluída' | 'interrompida';
+  outcome: OrdinaryOutcome | 'derrota estrutural';
   damagePercent: number | null;
   originalVolume: number;
   removedVolume: number;

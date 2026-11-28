@@ -21,11 +21,13 @@ import {
   Power,
   Radio,
   RotateCcw,
+  TriangleAlert,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { Game } from './game/game';
+import { damageLimit } from './game/attempts';
 import { ImportDialog } from './ImportDialog';
 import { fmtTime, initialView, type View } from './game/types';
 import './style.css';
@@ -55,7 +57,10 @@ const percentFormat = new Intl.NumberFormat('pt-BR', {
   minimumFractionDigits: 2,
 });
 function formatDamage(value: number | null) {
-  return value === null ? 'Sem material estrutural' : percentFormat.format(value / 100);
+  if (value === null) return 'Sem material estrutural';
+  const label = percentFormat.format(value / 100);
+  if (value > damageLimit && label === percentFormat.format(damageLimit / 100)) return '> ' + label;
+  return label;
 }
 function Brand() {
   return (
@@ -112,7 +117,9 @@ function App() {
   }
   const isMenu = v.phase === 'menu',
     isPlay = v.phase === 'playing',
-    isOverlay = v.phase === 'paused' || v.phase === 'won';
+    lost = v.phase === 'lost',
+    won = v.phase === 'won',
+    isOverlay = v.phase === 'paused' || won || lost;
   const openFile = () => fileInput.current?.click();
   const fullscreen = () => {
     try {
@@ -251,6 +258,7 @@ function App() {
                 {v.lastAttempt && (
                   <small className="last-attempt">
                     Última tentativa · {v.lastAttempt.model} ·{' '}
+                    {v.lastAttempt.outcome === 'derrota estrutural' && 'Derrota por dano · '}
                     {formatDamage(v.lastAttempt.damagePercent)}
                   </small>
                 )}
@@ -404,11 +412,13 @@ function App() {
             className="dialog pause-card"
             role="dialog"
             aria-modal="true"
-            aria-label={v.phase === 'won' ? 'Fase concluída' : 'Jogo pausado'}
+            aria-labelledby="round-title"
           >
-            <div className="dialog-accent">{v.phase === 'won' ? <Flag /> : <Pause />}</div>
+            <div className="dialog-accent">
+              {lost ? <TriangleAlert /> : won ? <Flag /> : <Pause />}
+            </div>
             <div className="micro">{v.model}</div>
-            <h2>{v.phase === 'won' ? 'Estação online.' : 'Em pausa.'}</h2>
+            <h2 id="round-title">{lost ? 'Fim de partida.' : won ? 'Estação online.' : 'Em pausa.'}</h2>
             <p>
               Dano estrutural <b>{formatDamage(v.damagePercent)}</b>
               {v.originalVolume > 0 && (
@@ -419,11 +429,18 @@ function App() {
                 </>
               )}
             </p>
-            {v.phase === 'won' ? (
+            {won || lost ? (
               <>
-                <p>
-                  Você reativou todos os {v.total} relés em <b>{fmtTime(v.seconds)}</b>.
-                </p>
+                {lost ? (
+                  <p>
+                    O dano ultrapassou o limite de {damageLimit}%. Tempo de jogo{' '}
+                    <b>{fmtTime(v.seconds)}</b>.
+                  </p>
+                ) : (
+                  <p>
+                    Você reativou todos os {v.total} relés em <b>{fmtTime(v.seconds)}</b>.
+                  </p>
+                )}
                 <button
                   data-pad
                   data-default
@@ -431,7 +448,7 @@ function App() {
                   onClick={() => game.current?.play()}
                 >
                   <RotateCcw />
-                  Jogar de novo
+                  {lost ? 'Tentar novamente' : 'Jogar de novo'}
                   <ArrowRight className="right-icon" />
                 </button>
               </>

@@ -246,7 +246,12 @@ export function setLevelSpawn(level: Level, point: T.Vector3) {
     );
 }
 /** Em caso de erro, o modelo preparado continua disponível para corrigir a unidade. */
-export function buildLevel(asset: PreparedModel, metres: number, renderer: T.WebGLRenderer): Level {
+export function buildLevel(
+  asset: PreparedModel,
+  metres: number,
+  renderer: T.WebGLRenderer,
+  previousLayout?: Layout,
+): Level {
   const dim = asset.bounds.getSize(new T.Vector3()).multiplyScalar(metres);
   if (
     !Number.isFinite(metres) ||
@@ -341,16 +346,17 @@ export function buildLevel(asset: PreparedModel, metres: number, renderer: T.Web
     const start = authoredSpawn && safeFloor(world, authoredSpawn, terrain);
     const spawn = start || autoSpawn(world, terrain, positions, indices, box, query);
     const authored = !!start && relays.length > 0;
-    const layout = authored
-      ? {
-          spawn,
-          yaw: authoredYaw,
-          relays,
-          patrols: [...patrols.values()].map((list) =>
-            list.sort((a, b) => a.order - b.order).map((v) => v.p),
-          ),
-        }
-      : generatedLayout(spawn, query, world, terrain, box);
+    const layout = previousLayout ??
+      (authored
+        ? {
+            spawn,
+            yaw: authoredYaw,
+            relays,
+            patrols: [...patrols.values()].map((list) =>
+              list.sort((a, b) => a.order - b.order).map((v) => v.p),
+            ),
+          }
+        : generatedLayout(spawn, query, world, terrain, box));
     for (const s of signs) {
       const panel = sign(s.text, s.size);
       panel.position.copy(model.worldToLocal(s.pos));

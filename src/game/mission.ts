@@ -261,7 +261,7 @@ export class Mission {
             : null;
           if (point) player.checkpoint.copy(point);
           this.complete = this.count === this.beacons.length;
-          this.audio.play(this.complete ? 'win' : 'relay');
+          if (!this.complete) this.audio.play('relay');
           this.tell('Relé ativado · ' + this.count + ' / ' + this.beacons.length);
         }
       }
