@@ -1118,3 +1118,9 @@ kbd {
     font-size: 36px;
   }
 }
+.damage-reading { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.last-attempt { display: block; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+@media (max-width: 670px) {
+  .hud-mission { gap: 5px; padding: 5px; font-size: 12px; }
+  .hud-mission > svg { display: none; }
+}

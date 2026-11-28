@@ -114,7 +114,9 @@ export async function prepareModel(
           opacity,
           depthWrite: opacity >= 1,
         });
-        content.add(new T.Mesh(geo, material));
+        const mesh = new T.Mesh(geo, material);
+        mesh.userData.structural = part.structural;
+        content.add(mesh);
       }
     } else {
       let bytes: ArrayBuffer;
