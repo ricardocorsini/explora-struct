@@ -1,0 +1,592 @@
+import * as T from 'three';
+import R from '@dimforge/rapier3d-compat';
+import { Scenery } from './scenery';
+import { Input } from './input';
+import { Player } from './player';
+import { Mission } from './mission';
+import { AudioFX } from './audio';
+import { buildLevel, initEngines, FIXED, safeFloor, setLevelSpawn, type Level } from './level';
+import { prepareModel, disposeDecoders, type PreparedModel } from '../import/model';
+import { metresPerUnit, modelFormat, type UnitChoice } from '../import/units';
+import { initialView, type Mode, type View } from './types';
+import { releaseObject } from './art';
+
+export class Game {
+  private view: View = { ...initialView };
+  private renderer: T.WebGLRenderer;
+  private stage = new Scenery();
+  private camera = new T.PerspectiveCamera(44, 1, 0.055, 1100);
+  private input: Input;
+  private audio = new AudioFX();
+  private level?: Level;
+  private player?: Player;
+  private mission?: Mission;
+  private disposed = false;
+  private pending?: PreparedModel;
+  private request?: AbortController;
+  private returnTo: 'menu' | 'paused' = 'menu';
+  private raf = 0;
+  private prior = 0;
+  private elapsed = 0;
+  private debt = 0;
+  private clock = 0;
+  private hintUntil = 0;
+  private winAt = 0;
+  private orbit = 0.66;
+  private elevation = 0.36;
+  private framing = 1;
+  private observer: ResizeObserver;
+  private anchor = new T.Vector3();
+  private dir = new T.Vector3();
+  private markerPoint = new T.Vector3();
+  constructor(
+    private host: HTMLDivElement,
+    private marker: HTMLDivElement,
+    private update: (v: View) => void,
+  ) {
+    this.renderer = new T.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.6));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = T.PCFShadowMap;
+    this.renderer.toneMapping = T.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.04;
+    const canvas = this.renderer.domElement;
+    canvas.tabIndex = -1;
+    canvas.setAttribute('aria-label', 'Cenário 3D de ExploraStruct');
+    host.appendChild(canvas);
+    this.input = new Input(canvas, {
+      phase: () => this.view.phase,
+      pause: () => this.pause(),
+      back: () => this.back(),
+      confirm: (x, y) => this.place(x, y),
+      connected: (v) => this.patch({ pad: v }),
+      lock: (v) => this.patch({ locked: v }),
+    });
+    try {
+      this.audio.enabled = localStorage.getItem('vao-livre.som') !== 'off';
+      this.view.droneEquipped = localStorage.getItem('vao-livre.drone') !== 'off';
+    } catch {
+      /* Preferências opcionais. */
+    }
+    this.patch({ sound: this.audio.enabled });
+    this.observer = new ResizeObserver(() => this.resize());
+    this.observer.observe(host);
+    this.resize();
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.pause();
+      this.patch({
+        phase: 'fatal',
+        error: 'A placa de vídeo perdeu o contexto 3D. Reabra o jogo para continuar.',
+      });
+    });
+    this.raf = requestAnimationFrame(this.frame);
+  }
+  private patch(fields: Partial<View>) {
+    if (Object.entries(fields).every(([k, v]) => this.view[k as keyof View] === v)) return;
+    this.view = { ...this.view, ...fields };
+    this.update(this.view);
+  }
+  private resize() {
+    const w = Math.max(1, this.host.clientWidth),
+      h = Math.max(1, this.host.clientHeight);
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+  private discardImport() {
+    this.request?.abort();
+    this.request = undefined;
+    if (this.pending) {
+      releaseObject(this.pending.content);
+      this.pending = undefined;
+    }
+  }
+  async open(file?: File) {
+    if (this.view.phase !== 'import')
+      this.returnTo = this.view.phase === 'paused' ? 'paused' : 'menu';
+    this.discardImport();
+    const request = new AbortController();
+    this.request = request;
+    try {
+      if (file) {
+        const format = modelFormat(file.name);
+        this.patch({
+          phase: 'import',
+          importInfo: {
+            filename: file.name,
+            format,
+            dimensions: null,
+            declared: null,
+            choice: null,
+          },
+          busy: 'Lendo o modelo…',
+          error: '',
+          hint: '',
+        });
+      } else {
+        this.patch({
+          phase: 'loading',
+          importInfo: null,
+          busy: 'Carregando Estação Maré…',
+          error: '',
+          hint: '',
+        });
+      }
+      const candidate = await prepareModel(file, request.signal, (s) => {
+        if (!request.signal.aborted) this.patch({ busy: s });
+      });
+      if (request.signal.aborted) {
+        releaseObject(candidate.content);
+        return;
+      }
+      this.pending = candidate;
+      if (file) {
+        this.patch({ importInfo: candidate.info, busy: '' });
+      } else {
+        await initEngines();
+        if (!request.signal.aborted) this.usePrepared(1, false);
+      }
+    } catch (err) {
+      if (request.signal.aborted) return;
+      const message = err instanceof Error ? err.message : 'Não foi possível abrir o modelo.';
+      if (this.view.phase === 'import' && this.view.importInfo?.filename === file?.name) {
+        this.patch({ busy: '', error: message });
+      } else {
+        this.discardImport();
+        this.patch({
+          phase: this.level ? this.returnTo : 'fatal',
+          importInfo: null,
+          busy: '',
+          error: message,
+        });
+      }
+    }
+  }
+  selectUnit(choice: UnitChoice) {
+    const info = this.view.importInfo;
+    if (this.view.phase !== 'import' || !info?.dimensions || this.view.busy) return;
+    if (metresPerUnit(choice, info.declared) === null) return;
+    this.patch({ importInfo: { ...info, choice }, error: '' });
+  }
+  cancelImport() {
+    if (this.view.phase !== 'import') return;
+    this.discardImport();
+    this.patch({ phase: this.returnTo, importInfo: null, error: '', busy: '' });
+  }
+  async confirmImport(play: boolean) {
+    const info = this.view.importInfo,
+      request = this.request;
+    if (!this.pending || !info || !request || this.view.busy) return;
+    const factor = metresPerUnit(info.choice, info.declared);
+    if (factor === null) return;
+    if (play) this.audio.unlock();
+    this.patch({ busy: 'Preparando colisões e caminhos…', error: '' });
+    // Permite pintar o estado antes da geração síncrona da malha de navegação.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+    if (request.signal.aborted) return;
+    try {
+      this.usePrepared(factor, play);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Não foi possível preparar a estrutura.';
+      if (this.pending) this.patch({ busy: '', error: message });
+      else this.patch({ phase: this.returnTo, importInfo: null, busy: '', error: message });
+    }
+  }
+  private usePrepared(factor: number, play: boolean) {
+    const candidate = buildLevel(this.pending!, factor, this.renderer);
+    // A partir deste ponto a geometria pertence à fase, inclusive se a preparação falhar.
+    this.pending = undefined;
+    let player: Player | undefined, mission: Mission;
+    try {
+      player = new Player(candidate, new T.Group(), this.audio);
+      player.scout.setEquipped(this.view.droneEquipped);
+      mission = new Mission(candidate, this.audio, (s) => this.hint(s));
+    } catch (err) {
+      player?.dispose();
+      candidate.dispose();
+      throw err;
+    }
+    this.releaseLevel();
+    this.level = candidate;
+    this.player = player;
+    this.mission = mission;
+    this.stage.scene.add(candidate.model, player.actor.root, mission.root);
+    this.stage.fit(candidate.box, candidate.original);
+    this.orbit = 0.72;
+    this.elevation = 0.37;
+    this.framing = 1;
+    this.patch({
+      phase: 'menu',
+      importInfo: null,
+      model: candidate.title,
+      original: candidate.original,
+      total: mission.beacons.length,
+      mode: mission.beacons.length ? this.view.mode : 'tour',
+      complete: 0,
+      hearts: 3,
+      seconds: 0,
+      aim: false,
+      target: false,
+      flying: false,
+      hint: '',
+      error: '',
+      busy: '',
+    });
+    this.preview();
+    if (play) this.play();
+  }
+  private releaseLevel() {
+    if (!this.level) return;
+    this.player?.dispose();
+    this.mission?.dispose();
+    this.level.model.removeFromParent();
+    this.level.dispose();
+    this.level = undefined;
+    this.player = undefined;
+    this.mission = undefined;
+  }
+  clearError() {
+    this.patch({ error: '' });
+  }
+  setMode(mode: Mode) {
+    if (this.view.phase !== 'menu' || (mode === 'game' && !this.view.total)) return;
+    this.patch({ mode });
+    if (this.mission) this.mission.root.visible = mode === 'game';
+  }
+  equipDrone() {
+    if (this.view.phase !== 'menu' && this.view.phase !== 'paused') return;
+    const equipped = !this.view.droneEquipped;
+    this.player?.scout.setEquipped(equipped);
+    this.patch({ droneEquipped: equipped, flying: this.player?.scout.active ?? false });
+    try {
+      localStorage.setItem('vao-livre.drone', equipped ? 'on' : 'off');
+    } catch {
+      /* A escolha continua válida nesta sessão. */
+    }
+  }
+  private toggleFlight(player: Player) {
+    const drone = player.scout;
+    if (!drone.equipped) {
+      this.hint('Equipe o drone no menu de pausa para pilotá-lo.');
+      return;
+    }
+    if (drone.active) drone.recall();
+    else if (!drone.launch()) {
+      this.hint('Aproxime-se de um espaço livre para lançar o drone.');
+      return;
+    }
+    this.input.handOver();
+    this.audio.play(drone.active ? 'launch' : 'recall');
+    this.patch({ flying: drone.active, aim: false, target: false, hint: '' });
+  }
+  sound() {
+    this.audio.unlock();
+    this.audio.enabled = !this.audio.enabled;
+    this.patch({ sound: this.audio.enabled });
+    try {
+      localStorage.setItem('vao-livre.som', this.audio.enabled ? 'on' : 'off');
+    } catch {
+      /* Sessão local. */
+    }
+    if (this.audio.enabled) this.audio.play('start');
+  }
+  play() {
+    if (!this.level || !this.mission || !this.player || this.view.phase === 'loading') return;
+    this.audio.unlock();
+    this.mission.reset();
+    this.player.armed = this.view.mode === 'game';
+    this.player.checkpoint.copy(this.level.layout.spawn);
+    this.player.reset(true);
+    this.mission.root.visible = this.view.mode === 'game';
+    this.elapsed = this.winAt = this.debt = 0;
+    this.patch({ hearts: 3, complete: 0, seconds: 0, flying: false, hint: '', error: '' });
+    this.enter();
+    this.audio.play('start');
+    if (this.view.mode === 'game') this.hint('Mire e dispare nos relés âmbar.');
+  }
+  private enter() {
+    this.input.clear();
+    this.debt = 0;
+    this.prior = performance.now();
+    this.patch({
+      phase: 'playing',
+      flying: this.player?.scout.active ?? false,
+      aim: false,
+      target: false,
+      error: '',
+    });
+    this.camera.clearViewOffset();
+    this.renderer.domElement.focus({ preventScroll: true });
+    if (!this.input.padActive) this.input.requestLock();
+    if (this.player?.scout.active) {
+      this.player.scout.frame(this.camera, 1, 0, this.elapsed);
+    } else if (this.player) {
+      this.player.look(this.input, 1);
+      this.player.frame(this.camera, 1, 1, 0);
+    }
+  }
+  pause() {
+    if (this.view.phase !== 'playing') return;
+    this.patch({ phase: 'paused', aim: false, target: false });
+    if (this.player) this.player.scout.thrusting = false;
+    this.audio.thruster(false);
+    this.input.clear();
+    if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
+  }
+  resume() {
+    if (this.view.phase === 'paused') this.enter();
+  }
+  menu() {
+    this.input.clear();
+    this.player?.scout.recall();
+    this.audio.thruster(false);
+    this.patch({ phase: 'menu', flying: false, aim: false, target: false, hint: '', error: '' });
+    if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
+    this.orbit = 0.72;
+    this.elevation = 0.37;
+    this.framing = 1;
+    if (this.player) this.player.actor.root.visible = false;
+    this.preview();
+  }
+  back() {
+    const close = document.querySelector<HTMLButtonElement>('button[data-back]');
+    if (close) {
+      close.click();
+      return;
+    }
+    if (this.view.phase === 'playing') this.pause();
+    else if (this.view.phase === 'paused') this.resume();
+    else if (this.view.phase === 'placing' || this.view.phase === 'won') this.menu();
+  }
+  pickSpawn() {
+    if (this.view.phase !== 'menu') return;
+    this.input.clear();
+    this.orbit = 0.54;
+    this.elevation = 0.88;
+    this.framing = 0.93;
+    this.patch({ phase: 'placing', error: '', hint: '' });
+    this.preview();
+  }
+  private place(x: number, y: number) {
+    if (!this.level || this.view.phase !== 'placing') return;
+    this.camera.updateMatrixWorld();
+    const ray = new T.Raycaster();
+    ray.setFromCamera(new T.Vector2(x, y), this.camera);
+    const r = new R.Ray(ray.ray.origin, ray.ray.direction);
+    const hit = this.level.terrain.castRayAndGetNormal(r, this.camera.far, true);
+    const point =
+      hit && hit.normal.y > 0.63
+        ? safeFloor(
+            this.level.world,
+            ray.ray.at(hit.timeOfImpact, new T.Vector3()),
+            this.level.terrain,
+          )
+        : null;
+    if (!point) {
+      this.hint('Escolha a face superior de uma laje com espaço livre.');
+      return;
+    }
+    setLevelSpawn(this.level, point);
+    if (!this.level.authored) {
+      this.mission?.dispose();
+      this.mission = new Mission(this.level, this.audio, (s) => this.hint(s));
+      this.stage.scene.add(this.mission.root);
+      this.patch({
+        total: this.mission.beacons.length,
+        mode: this.mission.beacons.length ? this.view.mode : 'tour',
+      });
+    }
+    this.menu();
+    this.hint('Ponto de partida definido.');
+  }
+  respawn() {
+    if (!this.player || this.view.phase !== 'paused') return;
+    this.player.reset(true);
+    this.enter();
+    this.hint('De volta ao ponto de retorno.');
+  }
+  private hint(s: string) {
+    this.hintUntil = this.clock + 3.6;
+    this.patch({ hint: s });
+  }
+  private preview() {
+    if (!this.level || !this.player) return;
+    this.player.actor.root.visible = false;
+    this.mission!.root.visible = this.view.mode === 'game';
+    const own = this.level.original,
+      placing = this.view.phase === 'placing',
+      box = this.level.box;
+    const size = box.getSize(this.dir),
+      aspect = this.camera.aspect;
+    const fov = own ? 40 : 45;
+    this.camera.fov = fov;
+    const span = Math.max(size.x, size.z, size.y * 1.12, 2);
+    let distance;
+    if (own && !placing) {
+      distance = 49.8 * Math.max(1, 1.52 / aspect);
+      this.anchor.set(-0.1, 5.9, 1.3);
+    } else {
+      distance = span * 1.52 * Math.max(1, 1.2 / aspect);
+      box.getCenter(this.anchor);
+    }
+    distance *= this.framing;
+    if (placing || aspect < 0.91) this.camera.clearViewOffset();
+    else {
+      const w = this.host.clientWidth,
+        h = this.host.clientHeight;
+      this.camera.setViewOffset(w, h, -w * (aspect > 1.26 ? 0.165 : 0.11), 0, w, h);
+    }
+    this.camera.position
+      .set(
+        Math.sin(this.orbit) * Math.cos(this.elevation),
+        Math.sin(this.elevation),
+        Math.cos(this.orbit) * Math.cos(this.elevation),
+      )
+      .multiplyScalar(distance)
+      .add(this.anchor);
+    this.camera.far = Math.max(800, distance + span * 3);
+    this.camera.lookAt(this.anchor);
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+  }
+  private guide() {
+    const el = this.marker;
+    if (
+      this.view.phase !== 'playing' ||
+      this.view.mode !== 'game' ||
+      !this.mission ||
+      !this.player
+    ) {
+      el.hidden = true;
+      return;
+    }
+    const candidates = this.mission.beacons.filter((b) => !b.on);
+    if (!candidates.length) {
+      el.hidden = true;
+      return;
+    }
+    const pos = this.player.scout.active ? this.player.scout.position : this.player.feet;
+    const next = candidates.reduce((a, b) =>
+      a.art.root.position.distanceToSquared(pos) < b.art.root.position.distanceToSquared(pos)
+        ? a
+        : b,
+    );
+    const dist = pos.distanceTo(next.art.root.position);
+    this.markerPoint.copy(next.art.root.position);
+    this.markerPoint.y += 2.12;
+    this.markerPoint.project(this.camera);
+    const p = this.markerPoint;
+    if (p.z > 1 || p.z < -1 || Math.abs(p.x) > 0.95 || Math.abs(p.y) > 0.88) {
+      el.hidden = true;
+      return;
+    }
+    el.hidden = false;
+    el.style.left = 50 + p.x * 50 + '%';
+    el.style.top = 50 - p.y * 50 + '%';
+    const span = el.lastElementChild!;
+    const text = Math.round(dist) + ' m';
+    if (span.textContent !== text) span.textContent = text;
+  }
+  private frame = (now: number) => {
+    if (this.disposed) return;
+    this.raf = requestAnimationFrame(this.frame);
+    const dt = Math.min(0.1, Math.max(0, (now - (this.prior || now)) / 1000));
+    this.prior = now;
+    this.clock += dt;
+    this.input.poll(dt, this.clock);
+    if (this.view.hint && this.clock > this.hintUntil) this.patch({ hint: '' });
+    const level = this.level,
+      player = this.player,
+      mission = this.mission;
+    if (!level || !player || !mission) return;
+    const phase = this.view.phase;
+    if (phase === 'playing') {
+      const drone = player.scout;
+      if (this.input.toggleDrone) {
+        this.input.toggleDrone = false;
+        if (!mission.complete) this.toggleFlight(player);
+      }
+      if (drone.active) drone.look(this.input);
+      else player.look(this.input, dt);
+      this.debt += dt;
+      const game = this.view.mode === 'game';
+      const deathY = level.original ? -3.3 : level.box.min.y - 2.2;
+      while (this.debt >= FIXED) {
+        if (drone.active) drone.step(FIXED, this.input);
+        player.step(FIXED, drone.active ? undefined : this.input);
+        if (game && !mission.complete) mission.step(FIXED, player);
+        if (player.feet.y < deathY) {
+          mission.revive(player);
+          this.hint('De volta ao ponto de retorno.');
+        } else if (drone.active && drone.position.y < deathY) {
+          drone.recall();
+          this.hint('Drone recuperado. Você voltou ao personagem.');
+        }
+        if (this.view.flying && !drone.active) {
+          this.input.handOver();
+          this.patch({ flying: false });
+        }
+        this.debt -= FIXED;
+        this.elapsed += FIXED;
+      }
+      if (drone.active) {
+        player.pose(this.debt / FIXED, dt, this.elapsed);
+        drone.frame(this.camera, this.debt / FIXED, dt, this.elapsed);
+      } else player.frame(this.camera, this.debt / FIXED, dt, this.elapsed);
+      this.audio.thruster(drone.active && drone.thrusting);
+      const target =
+        !drone.active && game && !mission.complete
+          ? mission.aim(this.camera, player, this.input.fire)
+          : false;
+      if (game) mission.frame(this.elapsed, dt);
+      this.patch({
+        hearts: mission.hearts,
+        complete: mission.count,
+        seconds: Math.floor(this.elapsed),
+        aim: !drone.active && player.aiming,
+        flightHeight: drone.active ? Math.round(drone.relativeHeight * 10) / 10 : 0,
+        flightState: drone.thrusting ? 'thrust' : drone.grounded ? 'landed' : 'coast',
+        target,
+      });
+      if (mission.complete && game) {
+        this.winAt += dt;
+        if (this.winAt > 0.46) {
+          this.patch({ phase: 'won', hint: '', aim: false, target: false });
+          this.input.clear();
+          if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
+        }
+      }
+    } else if (phase === 'menu' || phase === 'placing') {
+      if (phase === 'placing') {
+        this.orbit += this.input.lookX;
+        this.elevation = T.MathUtils.clamp(this.elevation - this.input.lookY, 0.08, 1.48);
+        this.framing = T.MathUtils.clamp(this.framing * Math.exp(this.input.zoom), 0.18, 3);
+        this.input.lookX = this.input.lookY = this.input.zoom = 0;
+      } else this.orbit += dt * 0.013;
+      this.preview();
+      mission.frame(this.clock, dt);
+    }
+    this.guide();
+    this.stage.animate(this.clock, this.camera);
+    this.renderer.render(this.stage.scene, this.camera);
+  };
+  dispose() {
+    this.disposed = true;
+    this.discardImport();
+    cancelAnimationFrame(this.raf);
+    this.input.dispose();
+    this.observer.disconnect();
+    this.releaseLevel();
+    disposeDecoders();
+    this.audio.dispose();
+    releaseObject(this.stage.scene);
+    this.stage.sun.shadow.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+}

@@ -1,0 +1,110 @@
+# ExploraStruct
+
+Jogo 3D do OpenStruct para percorrer estruturas em terceira pessoa e pilotar um drone. Abra seu próprio modelo IFC ou GLB ou comece pela **Estação Maré**, primeira fase da campanha **Vão Livre**. A fase leva o personagem do cais à galeria e ao mirante da grua.
+
+<img src="public/explorastruct-lina-bo-bardi.webp" width="192" height="192" alt="Lina Bo Bardi e o vão livre do MASP, na arte do ExploraStruct" />
+
+## Jogar pelo código-fonte
+
+Com Node.js 22.12 ou superior, execute na raiz do projeto:
+
+```bash
+npm ci
+npm run dev
+```
+
+Abra o endereço indicado pelo Vite. O comando gera a Estação Maré a partir de `scripts/gerar-estacao.mjs`. O GLB gerado e o pavilhão IFC de exemplo ficam em `public/modelos`. Veja também a [apresentação do ExploraStruct](https://www.openstruct.com.br/apps/explorastruct).
+
+## Distribuições
+
+Cada release reúne um instalador por usuário para Windows x64, uma AppImage para Linux x86_64 e um ZIP para jogar offline em um navegador com WebGL 2. Os arquivos de uma versão publicada ficam em [Releases](https://github.com/ricardocorsini/explora-struct/releases). A primeira versão preparada é a **0.3.0**.
+
+Para usar o ZIP de navegador, extraia **a pasta inteira**. No Linux, abra um terminal na pasta extraída e execute:
+
+```bash
+bash jogar.sh
+```
+
+No Windows, abra **jogar.cmd**. Com Node.js instalado, o script inicia o jogo e abre o navegador. No Linux também funciona com Python 3 e, no Windows, com o comando `py -3`. Nesse caso, abra manualmente o endereço mostrado no terminal. Mantenha a janela do terminal aberta durante a partida. Ctrl+C encerra o servidor.
+
+Com Node.js, você também pode iniciar com `npm start`. A porta padrão é **4173**, em `127.0.0.1`. Se ela estiver ocupada, o servidor Node escolhe outra e imprime o endereço. Para usar somente Python 3:
+
+```bash
+python3 -m http.server 4173 --bind 127.0.0.1 --directory dist
+```
+
+Abra **http://127.0.0.1:4173** em um navegador desktop com WebGL 2 e aceleração gráfica. O jogo compilado roda offline. Os arquivos, fontes e motores de física e navegação já estão no pacote.
+
+## Primeira partida
+
+- **Desafio**. Ative os três relés âmbar com o emissor de pulso. Aproxime-se a cerca de 11 m, mire no cristal e dispare. Os relés ativados ficam verdes. Um disparo também desativa temporariamente uma sentinela. Três contatos custam a energia do personagem e o levam ao ponto de retorno.
+- **Percurso**. Saia do cais e procure o primeiro relé perto da escada à esquerda. Suba à galeria. No caminho para o segundo relé há um vão de 1,60 m com as bordas pintadas. Você pode saltar ou contornar pelo fundo da laje. A segunda escada começa no fundo da galeria e sobe até o relé do mirante.
+- **Retorno**. Ativar um relé estando sobre um piso livre atualiza seu ponto de retorno. Se cair da estrutura, você volta a esse ponto e mantém os relés ativados.
+- **Passeio**. Percorra a mesma estrutura com a movimentação completa, sem sentinelas ou objetivos. Use o alfinete ao lado de **Cenário atual** para escolher outra laje como ponto de partida.
+
+### Controles
+
+| Ação | Teclado e mouse | Controle com layout PlayStation |
+| --- | --- | --- |
+| Andar | W, A, S, D | Analógico esquerdo |
+| Correr | Shift + movimento | Analógico até o fim ou L3 + movimento |
+| Olhar | Mouse ou setas | Analógico direito |
+| Saltar | Espaço | ✕ |
+| Dar impulso | E | □ |
+| Pilotar ou recolher o drone | V | △ (Y no Xbox) |
+| Acionar o propulsor do drone | Segurar Espaço | Segurar ✕ ou R1 (A ou RB no Xbox) |
+| Mirar | Segure o botão direito ou Q | Segure L2 |
+| Disparar | Botão esquerdo ou F | R2 |
+| Recentrar a câmera | C | R3 |
+| Pausar | Esc | Options |
+| Navegar no menu | Tab, setas e Enter | Direcional e ✕. ○ volta |
+
+No Desafio, a câmera fica sobre o ombro direito e deixa o personagem à esquerda da mira. Segure o botão direito para aproximar a câmera. Com ele pressionado, clique com o esquerdo para um pulso ou segure para uma sequência. No controle, a mesma combinação usa L2 e R2. O tiro livre funciona com o botão esquerdo sozinho. Se a câmera encostar em uma parede, o personagem fica translúcido para deixar o alvo visível.
+
+Um toque dá um salto curto. Segure o botão para alcançar mais altura. Você pode usar um impulso no ar antes do próximo pouso. Se o navegador liberar o mouse, clique no cenário para capturá-lo novamente. No menu do jogo, **Controles** mostra os comandos. Para detectar o gamepad, pressione um botão após conectá-lo. O mapeamento usa o padrão Web Gamepad.
+
+### Pilotar o drone
+
+O drone de exploração começa equipado na mochila. A opção **Drone equipado** no menu e **Drone de exploração** na pausa permitem mudar essa escolha. Ela fica salva neste navegador. O equipamento está disponível no **Passeio** e no **Desafio**, tanto na Estação Maré quanto nos seus modelos IFC e GLB.
+
+Pressione **V** ou **△** para lançar o drone e assumir a câmera dele. Use **WASD** ou o analógico esquerdo para voar na direção da câmera, e o mouse ou o analógico direito para olhar. Segure **Espaço**, **✕** ou **R1** para aplicar empuxo. O R1 deixa o polegar livre para girar a câmera. Ao soltar, o motor corta e a gravidade traz o drone de volta. Toques curtos ajudam a dosar a altura. **Shift** ou **L3** permitem voar mais rápido. O painel mostra a altura em relação à decolagem. Pressione **V** ou **△** novamente para recolher o drone e retomar o personagem onde ele ficou.
+
+Experimente subir ao lado da galeria e pousar sobre a laje. Se o drone cair para fora do cenário, ele volta à mochila. No Desafio, as sentinelas continuam patrulhando e um contato com o piloto devolve o controle ao personagem. O emissor de pulso é operado a pé.
+
+## Abrir seu modelo
+
+1. No menu inicial ou na pausa, clique em **Abrir modelo** e escolha um arquivo `.glb` ou `.ifc`. Também é possível arrastá-lo para o menu.
+2. Confira a **unidade de comprimento**. O GLB começa em metros. Se os números da sua exportação representam centímetros ou milímetros, selecione **cm** ou **mm**. Para IFC, **Usar unidade do IFC** lê a unidade de comprimento declarada no projeto. Também é possível substituí-la. Se a declaração estiver ausente ou não for reconhecida, escolha a unidade manualmente.
+3. A largura, a profundidade e a altura mostram as dimensões totais do modelo no jogo, em metros. Uma laje com **12 000 mm** de largura deve aparecer com **12,00 m**. A conversão vale para a estrutura inteira, inclusive posições de peças, colisões e caminhos. O tamanho e a velocidade do personagem permanecem em escala humana.
+4. Clique em **Importar e jogar** para iniciar no modelo escolhido no modo atual. **Abrir no menu** permite alternar entre Passeio e Desafio e escolher a laje de partida pelo alfinete. Se a escala impedir encontrar um piso válido, ajuste a unidade na mesma janela. Cancelar uma importação aberta durante a pausa permite retomar a partida anterior.
+
+No Desafio, o jogo distribui até três relés e cria patrulhas nas superfícies alcançáveis a partir da área inicial. Um piso pequeno pode oferecer apenas passeio. O ícone de retorno junto ao nome do modelo restaura a Estação Maré.
+
+### Testar com o IFC incluído
+
+Abra **`public/modelos/pavilhao-de-concreto.ifc`** no repositório ou **`dist/modelos/pavilhao-de-concreto.ifc`** no ZIP de navegador. O arquivo IFC4 foi modelado em milímetros. Com **Usar unidade do IFC**, a tela deve mostrar **12,00 m de largura, 8,00 m de profundidade e 3,40 m de altura**. O pavilhão tem duas lajes, seis pilares, duas vigas e uma escada com 18 degraus. A abertura da laje da galeria é um recorte IFC. Use o ponto de partida no térreo para subir a escada até a galeria.
+
+### Arquivos aceitos
+
+- **IFC-SPF (`.ifc`)**. O leitor local triangula os elementos físicos e aplica posicionamentos e aberturas. Volumes de espaço e objetos auxiliares de abertura ficam fora da colisão. Arquivos de teste incluem IFC2x3, IFC4 e IFC4.3 ADD2. Exporte as representações 3D dos elementos. Para um arquivo IFCZIP, extraia o `.ifc` antes de abrir.
+- **GLB 2.0 estático (`.glb`)**. Use superfícies triangulares, Y para cima e texturas incorporadas. Draco e Meshopt têm decodificação local. Para texturas KTX2 obrigatórias, reexporte com PNG ou JPEG. Um modelo analítico de barras precisa de seções ou superfícies para formar um piso.
+- **Capacidade inicial** de 64 MiB por arquivo, 400 mil triângulos de colisão e 2,5 km de diagonal após a conversão. Para modelos maiores, exporte os pavimentos ou elementos que deseja explorar. O arquivo importado e a partida ficam em memória. A leitura do IFC acontece no computador, usando o decodificador incluído no ZIP.
+
+## Desenvolver
+
+Use Node.js 22.12 ou mais recente.
+
+```bash
+npm ci
+npm run dev
+```
+
+Acesse o endereço que o Vite imprimir. `npm test` verifica os comandos, a troca de piloto, o voo e as colisões do drone. `npm run check` verifica o TypeScript. `npm run build` atualiza `dist`. O desenvolvimento e o build geram a Estação Maré automaticamente. Para exportar o GLB separadamente, rode `npm run modelo`.
+
+O menu e o HUD usam React e TypeScript. O leitor web-ifc roda em um Web Worker e entrega a geometria local ao jogo. Three.js renderiza a obra, o personagem e os efeitos. Rapier controla a cápsula do jogador e os impactos. Recast/Detour calcula as rotas das sentinelas. A física avança em passos fixos de 1/60 s. O avatar, as sentinelas, o cenário e os sons foram gerados para este jogo.
+
+O diretório `src-tauri` contém o projeto desktop Tauri 2. Com os pré-requisitos de Rust e da plataforma instalados, use `npm run desktop:dev` para desenvolver em janela nativa ou `npm run desktop:build` para gerar o pacote local. O fluxo de distribuição usa a mesma revisão do código para os três pacotes. [Pré-requisitos do Tauri](https://v2.tauri.app/start/prerequisites/)
+
+As notas versionadas ficam em [`.github/release-notes`](.github/release-notes). Ao adicionar ou alterar a nota correspondente à versão na `master`, o GitHub Actions testa o jogo, compila os três pacotes e reúne os arquivos e suas somas SHA-256 em uma release em rascunho. A publicação é manual no GitHub. O fluxo também pode ser executado pela aba Actions.
+
+Os créditos e as licenças dos componentes de terceiros distribuídos estão em [`public/TERCEIROS.txt`](public/TERCEIROS.txt).

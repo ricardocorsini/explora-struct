@@ -1,0 +1,117 @@
+name: ExploraStruct
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Testes e jogo offline
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Empacotar para navegador
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          zip -q -r "ExploraStruct_${version}_web-offline.zip" dist jogar.cmd jogar.sh scripts/serve.mjs package.json README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ExploraStruct-web
+          path: ExploraStruct_*_web-offline.zip
+          if-no-files-found: error
+
+  desktop:
+    name: Desktop ${{ matrix.bundle }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            bundle: appimage
+            artifact: src-tauri/target/release/bundle/appimage/*.AppImage
+          - os: windows-latest
+            bundle: nsis
+            artifact: src-tauri/target/release/bundle/nsis/*.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - name: Instalar dependências do WebKit e da AppImage
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf libfuse2
+      - run: npm ci
+      - run: npm run desktop:build -- --bundles ${{ matrix.bundle }} -- --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ExploraStruct-${{ matrix.bundle }}
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error
+
+  draft:
+    name: Preparar release em rascunho
+    needs: [web, desktop]
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: explorastruct-draft
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Selecionar a nota da versão
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          tag="v$(node -p 'require("./package.json").version')"
+          notes=".github/release-notes/$tag.md"
+          test -s "$notes" || exit 0
+          if [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
+            if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- "$notes"; then exit 0; fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        if: steps.version.outputs.tag != ''
+        with:
+          pattern: ExploraStruct-*
+          path: pacotes
+          merge-multiple: true
+      - name: Anexar os pacotes e as somas SHA-256
+        if: steps.version.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          (cd pacotes && sha256sum -- *.AppImage *.exe *.zip > SHA256SUMS.txt)
+          notes=".github/release-notes/$TAG.md"
+          title="ExploraStruct ${TAG#v}"
+          if state=$(gh release view "$TAG" --json isDraft --jq .isDraft); then
+            if [[ "$state" != true ]]; then exit 0; fi
+            gh release edit "$TAG" --target "$GITHUB_SHA" --title "$title" --notes-file "$notes"
+            gh release upload "$TAG" pacotes/* --clobber
+          else
+            gh release create "$TAG" pacotes/* --target "$GITHUB_SHA" --title "$title" --notes-file "$notes" --draft
+          fi

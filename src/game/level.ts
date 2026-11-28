@@ -1,0 +1,375 @@
+import * as T from 'three';
+import R from '@dimforge/rapier3d-compat';
+import { init, NavMesh, NavMeshQuery, Raw } from 'recast-navigation';
+import { generateSoloNavMesh } from 'recast-navigation/generators';
+import { releaseObject, sign } from './art';
+import { concreteTexture } from './scenery';
+import { MAX_TRIANGLES, MAX_DIAGONAL } from '../import/units';
+import type { PreparedModel } from '../import/model';
+
+export const RADIUS = 0.3,
+  HALF = 0.53,
+  FEET = RADIUS + HALF;
+export const FIXED = 1 / 60;
+const identity = { x: 0, y: 0, z: 0, w: 1 },
+  down = new T.Vector3(0, -1, 0);
+
+export interface Layout {
+  spawn: T.Vector3;
+  yaw: number;
+  relays: T.Vector3[];
+  patrols: T.Vector3[][];
+}
+export interface Level {
+  model: T.Group;
+  box: T.Box3;
+  world: R.World;
+  terrain: R.Collider;
+  nav?: NavMesh;
+  query?: NavMeshQuery;
+  layout: Layout;
+  title: string;
+  original: boolean;
+  authored: boolean;
+  dispose: () => void;
+}
+let initialized: Promise<unknown> | undefined;
+export function initEngines() {
+  return (initialized ??= Promise.all([R.init(), init()]));
+}
+function collidable(obj: T.Object3D) {
+  return obj instanceof T.Mesh && obj.visible && !obj.userData.decorativo;
+}
+function geometryData(root: T.Object3D) {
+  const meshes: T.Mesh[] = [];
+  let verts = 0,
+    triIndices = 0;
+  root.traverseVisible((obj) => {
+    if (!collidable(obj)) return;
+    const mesh = obj as T.Mesh,
+      p = mesh.geometry.attributes.position;
+    if (!p) return;
+    if (mesh instanceof T.SkinnedMesh)
+      throw Error('Use uma estrutura estática, sem malhas com esqueleto.');
+    const n = mesh instanceof T.InstancedMesh ? mesh.count : 1;
+    verts += p.count * n;
+    triIndices += (mesh.geometry.index?.count ?? p.count) * n;
+    if (triIndices > 3 * MAX_TRIANGLES || verts > 3 * MAX_TRIANGLES)
+      throw Error('O modelo excede 400 mil triângulos. Simplifique a malha e exporte novamente.');
+    meshes.push(mesh);
+  });
+  if (!verts || !triIndices)
+    throw Error('O modelo não contém superfícies triangulares para jogar.');
+  const positions = new Float32Array(verts * 3),
+    indices = new Uint32Array(triIndices);
+  const M = new T.Matrix4(),
+    v = new T.Vector3();
+  let base = 0,
+    j = 0;
+  for (const mesh of meshes) {
+    const g = mesh.geometry,
+      p = g.attributes.position,
+      ix = g.index;
+    for (let inst = 0; inst < (mesh instanceof T.InstancedMesh ? mesh.count : 1); inst++) {
+      if (mesh instanceof T.InstancedMesh) {
+        mesh.getMatrixAt(inst, M);
+        M.premultiply(mesh.matrixWorld);
+      } else M.copy(mesh.matrixWorld);
+      for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i).applyMatrix4(M);
+        if (!Number.isFinite(v.x + v.y + v.z))
+          throw Error('O modelo contém coordenadas inválidas.');
+        v.toArray(positions, (base + i) * 3);
+      }
+      const mirror = M.determinant() < 0;
+      for (let i = 0; i < (ix?.count ?? p.count); i += 3) {
+        const a = ix ? ix.getX(i) : i,
+          b = ix ? ix.getX(i + 1) : i + 1,
+          c = ix ? ix.getX(i + 2) : i + 2;
+        if (a >= p.count || b >= p.count || c >= p.count)
+          throw Error('A malha contém um índice de vértice inválido.');
+        indices[j++] = base + a;
+        indices[j++] = base + (mirror ? c : b);
+        indices[j++] = base + (mirror ? b : c);
+      }
+      base += p.count;
+    }
+  }
+  return { positions, indices };
+}
+export function safeFloor(world: R.World, candidate: T.Vector3, terrain: R.Collider) {
+  const ray = new R.Ray({ x: candidate.x, y: candidate.y + 0.37, z: candidate.z }, down);
+  const hit = terrain.castRayAndGetNormal(ray, 0.9, true);
+  if (!hit || hit.normal.y < 0.63) return null;
+  const feet = new T.Vector3(candidate.x, ray.origin.y - hit.timeOfImpact + 0.022, candidate.z);
+  const headroom = world.intersectionWithShape(
+    { x: feet.x, y: feet.y + FEET + 0.075, z: feet.z },
+    identity,
+    new R.Capsule(HALF, RADIUS),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    (c) => c.handle === terrain.handle,
+  );
+  if (headroom) return null;
+  for (const [dx, dz] of [
+    [0.22, 0],
+    [-0.22, 0],
+    [0, 0.22],
+    [0, -0.22],
+  ]) {
+    const to = terrain.castRay(
+      new R.Ray({ x: feet.x + dx, y: feet.y + 0.34, z: feet.z + dz }, down),
+      0.78,
+      true,
+    );
+    if (to < 0) return null;
+  }
+  return feet;
+}
+function autoSpawn(
+  world: R.World,
+  terrain: R.Collider,
+  positions: Float32Array,
+  indices: Uint32Array,
+  box: T.Box3,
+  query?: NavMeshQuery,
+) {
+  const a = new T.Vector3(),
+    b = new T.Vector3(),
+    c = new T.Vector3(),
+    normal = new T.Vector3(),
+    center = new T.Vector3();
+  const options: { point: T.Vector3; rank: number }[] = [];
+  const centerOfModel = box.getCenter(new T.Vector3()),
+    scale = Math.max(1, box.max.y - box.min.y);
+  for (let i = 0; i < indices.length; i += 3) {
+    a.fromArray(positions, indices[i] * 3);
+    b.fromArray(positions, indices[i + 1] * 3);
+    c.fromArray(positions, indices[i + 2] * 3);
+    center
+      .copy(a)
+      .add(b)
+      .add(c)
+      .multiplyScalar(1 / 3);
+    normal.crossVectors(b.sub(a), c.sub(a));
+    const area = normal.length() / 2;
+    if (area < 0.0001 || normal.y < area * 1.4) continue;
+    const rank =
+      Math.min(7, Math.log1p(area)) * 2 -
+      ((center.y - box.min.y) / scale) * 3 -
+      0.001 * Math.hypot(center.x - centerOfModel.x, center.z - centerOfModel.z);
+    options.push({ point: center.clone(), rank });
+  }
+  options.sort((a, b) => b.rank - a.rank);
+  for (const { point } of options.slice(0, 250)) {
+    const found = query?.findClosestPoint(point, { halfExtents: { x: 1.5, y: 0.6, z: 1.5 } });
+    const p = found?.success ? new T.Vector3().copy(found.point) : point;
+    const floor = safeFloor(world, p, terrain);
+    if (floor) return floor;
+  }
+  throw Error(
+    'Nenhum piso tem espaço livre para o personagem. Confira a unidade selecionada e a presença de uma laje horizontal.',
+  );
+}
+export function route(query: NavMeshQuery | undefined, start: T.Vector3, end: T.Vector3) {
+  if (!query) return [];
+  const res = query.computePath(start, end, {
+    halfExtents: { x: 0.9, y: 0.85, z: 0.9 },
+    maxPathPolys: 512,
+    maxStraightPathPoints: 256,
+  });
+  if (!res.success || !res.path.length) return [];
+  const points = res.path.map((p) => new T.Vector3().copy(p));
+  // Detour pode retornar um trajeto parcial até a borda de uma ilha.
+  if (points.at(-1)!.distanceTo(end) > 1.0) return [];
+  return points;
+}
+function generatedLayout(
+  spawn: T.Vector3,
+  query: NavMeshQuery | undefined,
+  world: R.World,
+  terrain: R.Collider,
+  box: T.Box3,
+): Layout {
+  const out: Layout = { spawn, yaw: 0, relays: [], patrols: [] };
+  if (!query) return out;
+  const radius = Math.min(45, Math.max(4, box.getSize(new T.Vector3()).length() * 0.45));
+  const pts: T.Vector3[] = [];
+  for (let i = 0; i < 65; i++) {
+    const hit = query.findRandomPointAroundCircle(spawn, radius);
+    if (!hit.success) continue;
+    const p = safeFloor(world, new T.Vector3().copy(hit.randomPoint), terrain);
+    if (!p || p.distanceTo(spawn) < 1.8 || !route(query, spawn, p).length) continue;
+    pts.push(p);
+  }
+  // Separação espacial evita empilhar objetivos ou robôs em patamares pequenos.
+  pts.sort((a, b) => b.distanceToSquared(spawn) - a.distanceToSquared(spawn));
+  for (const p of pts) {
+    if (out.relays.every((x) => x.distanceTo(p) > 3.4)) out.relays.push(p);
+    if (out.relays.length === 3) break;
+  }
+  for (const goal of out.relays) {
+    const home = pts.find(
+      (p) =>
+        p.distanceTo(spawn) > 4.5 &&
+        p.distanceTo(goal) > 1.4 &&
+        p.distanceTo(goal) < 6 &&
+        out.patrols.every((patrol) => patrol[0].distanceTo(p) > 4),
+    );
+    if (!home) continue;
+    const end = pts.find(
+      (p) => p.distanceTo(home) > 1.8 && p.distanceTo(home) < 6 && route(query, home, p).length,
+    );
+    if (end) out.patrols.push([home.clone(), end.clone()]);
+  }
+  if (out.relays.length) {
+    const nearest = out.relays.reduce((a, b) =>
+      a.distanceToSquared(spawn) < b.distanceToSquared(spawn) ? a : b,
+    );
+    out.yaw = Math.atan2(nearest.x - spawn.x, spawn.z - nearest.z);
+  }
+  return out;
+}
+export function setLevelSpawn(level: Level, point: T.Vector3) {
+  if (level.authored) level.layout.spawn.copy(point);
+  else
+    level.layout = generatedLayout(
+      point.clone(),
+      level.query,
+      level.world,
+      level.terrain,
+      level.box,
+    );
+}
+/** Em caso de erro, o modelo preparado continua disponível para corrigir a unidade. */
+export function buildLevel(asset: PreparedModel, metres: number, renderer: T.WebGLRenderer): Level {
+  const dim = asset.bounds.getSize(new T.Vector3()).multiplyScalar(metres);
+  if (
+    !Number.isFinite(metres) ||
+    metres <= 0 ||
+    !Number.isFinite(dim.length()) ||
+    dim.length() > MAX_DIAGONAL
+  )
+    throw Error(
+      'O cenário ultrapassa 2,5 km de diagonal nessa escala. Confira a unidade ou importe um trecho menor.',
+    );
+  const model = new T.Group(),
+    placement = new T.Group();
+  placement.scale.setScalar(metres);
+  if (!asset.original) {
+    const center = asset.bounds.getCenter(new T.Vector3());
+    placement.position.set(-center.x * metres, -asset.bounds.min.y * metres, -center.z * metres);
+  }
+  model.add(placement);
+  placement.add(asset.content);
+  model.updateMatrixWorld(true);
+  const box = asset.bounds.clone().applyMatrix4(placement.matrixWorld);
+  let world: R.World | undefined, nav: NavMesh | undefined, query: NavMeshQuery | undefined;
+  const dispose = () => {
+    query?.destroy();
+    nav?.destroy();
+    world?.free();
+    releaseObject(model);
+  };
+  try {
+    let tex: T.Texture | undefined,
+      authoredSpawn: T.Vector3 | undefined,
+      authoredYaw = 0;
+    const relays: T.Vector3[] = [],
+      patrols = new Map<number, { order: number; p: T.Vector3 }[]>();
+    const signs: { pos: T.Vector3; text: string; size: number }[] = [];
+    model.traverse((obj) => {
+      const d = obj.userData,
+        p = obj.getWorldPosition(new T.Vector3());
+      if (d.vaoLivre === 'spawn') {
+        authoredSpawn = p;
+        authoredYaw = Number(d.yaw) || 0;
+      }
+      if (d.vaoLivre === 'relay' && relays.length < 12) relays.push(p);
+      if (d.vaoLivre === 'patrol' && Number.isInteger(d.rota) && d.rota >= 0 && d.rota < 16) {
+        if (!patrols.has(d.rota)) patrols.set(d.rota, []);
+        patrols.get(d.rota)!.push({ order: Number(d.ordem) || 0, p });
+      }
+      if (d.vaoLivre === 'sign' && typeof d.text === 'string' && signs.length < 24)
+        signs.push({
+          pos: p,
+          text: d.text.slice(0, 40),
+          size: T.MathUtils.clamp(Number(d.scale) || 1, 0.15, 5),
+        });
+      if (obj instanceof T.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+        if (asset.original)
+          for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+            if (['calcario', 'concreto', 'sombra'].includes(mat.name)) {
+              tex ??= concreteTexture(renderer);
+              mat.map = tex;
+              mat.needsUpdate = true;
+            }
+          }
+      }
+    });
+    const { positions, indices } = geometryData(model);
+    world = new R.World({ x: 0, y: -24, z: 0 });
+    world.timestep = FIXED;
+    const terrain = world.createCollider(
+      R.ColliderDesc.trimesh(positions, indices, R.TriMeshFlags.FIX_INTERNAL_EDGES),
+    );
+    world.step();
+    const cs = Math.max(0.145, dim.x / 800, dim.z / 800),
+      ch = Math.max(0.075, dim.y / 6000);
+    const mesh = generateSoloNavMesh(positions, indices, {
+      cs,
+      ch,
+      walkableHeight: Math.ceil(1.65 / ch),
+      walkableClimb: Math.floor(0.32 / ch),
+      walkableRadius: Math.ceil(0.29 / cs),
+      walkableSlopeAngle: 48,
+      minRegionArea: 3,
+      mergeRegionArea: 16,
+      maxSimplificationError: 1.15,
+    });
+    Raw.destroy(mesh.intermediates.buildContext.raw);
+    if (mesh.success) {
+      nav = mesh.navMesh;
+      query = new NavMeshQuery(nav);
+    }
+    const start = authoredSpawn && safeFloor(world, authoredSpawn, terrain);
+    const spawn = start || autoSpawn(world, terrain, positions, indices, box, query);
+    const authored = !!start && relays.length > 0;
+    const layout = authored
+      ? {
+          spawn,
+          yaw: authoredYaw,
+          relays,
+          patrols: [...patrols.values()].map((list) =>
+            list.sort((a, b) => a.order - b.order).map((v) => v.p),
+          ),
+        }
+      : generatedLayout(spawn, query, world, terrain, box);
+    for (const s of signs) {
+      const panel = sign(s.text, s.size);
+      panel.position.copy(model.worldToLocal(s.pos));
+      model.add(panel);
+    }
+    return {
+      model,
+      world,
+      nav,
+      query,
+      terrain,
+      box,
+      layout,
+      authored,
+      title: asset.original ? 'Estação Maré' : asset.info.filename.replace(/\.(glb|ifc)$/i, ''),
+      original: asset.original,
+      dispose,
+    };
+  } catch (err) {
+    placement.remove(asset.content);
+    dispose();
+    throw err;
+  }
+}

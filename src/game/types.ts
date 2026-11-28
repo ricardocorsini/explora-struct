@@ -1,0 +1,65 @@
+import type { ImportInfo } from '../import/units';
+export type Phase =
+  | 'import'
+  | 'loading'
+  | 'menu'
+  | 'playing'
+  | 'paused'
+  | 'won'
+  | 'placing'
+  | 'fatal';
+export type Mode = 'game' | 'tour';
+export interface View {
+  phase: Phase;
+  importInfo: ImportInfo | null;
+  mode: Mode;
+  model: string;
+  original: boolean;
+  complete: number;
+  total: number;
+  hearts: number;
+  seconds: number;
+  aim: boolean;
+  target: boolean;
+  droneEquipped: boolean;
+  flying: boolean;
+  flightHeight: number;
+  flightState: 'thrust' | 'coast' | 'landed';
+  hint: string;
+  error: string;
+  busy: string;
+  sound: boolean;
+  pad: boolean;
+  locked: boolean;
+}
+export const initialView: View = {
+  phase: 'loading',
+  importInfo: null,
+  mode: 'game',
+  model: 'Estação Maré',
+  original: true,
+  complete: 0,
+  total: 3,
+  hearts: 3,
+  seconds: 0,
+  aim: false,
+  target: false,
+  droneEquipped: true,
+  flying: false,
+  flightHeight: 0,
+  flightState: 'coast',
+  hint: '',
+  error: '',
+  busy: 'Preparando a estação…',
+  sound: true,
+  pad: false,
+  locked: false,
+};
+export const fmtTime = (s: number) =>
+  Math.floor(s / 60)
+    .toString()
+    .padStart(2, '0') +
+  ':' +
+  Math.floor(s % 60)
+    .toString()
+    .padStart(2, '0');

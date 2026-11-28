@@ -1,0 +1,568 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ChevronRight,
+  CircleHelp,
+  Crosshair,
+  Fan,
+  Flag,
+  FolderOpen,
+  Gamepad2,
+  Heart,
+  Keyboard,
+  Layers3,
+  LoaderCircle,
+  MapPin,
+  Maximize2,
+  Mouse,
+  Pause,
+  Play,
+  Power,
+  Radio,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { Game } from './game/game';
+import { ImportDialog } from './ImportDialog';
+import { fmtTime, initialView, type View } from './game/types';
+import './style.css';
+
+const controls = [
+  ['Mover', 'W A S D', 'Analógico esquerdo'],
+  ['Correr', 'Shift + movimento', 'Analógico até o fim ou L3'],
+  ['Câmera', 'Mouse ou setas', 'Analógico direito'],
+  ['Saltar mais alto', 'Segurar Espaço', 'Segurar ✕'],
+  ['Impulso', 'E', '□'],
+  ['Pilotar / recolher drone', 'V', '△'],
+  ['Propulsor do drone', 'Segurar Espaço', 'Segurar ✕ ou R1'],
+  ['Mirar', 'Segurar o botão direito', 'Segurar L2'],
+  ['Disparar', 'Clicar ou segurar o esquerdo', 'R2'],
+  ['Mira / disparo pelo teclado', 'Q / F', '—'],
+  ['Recentrar câmera', 'C', 'R3'],
+  ['Pausar', 'Esc', 'Options'],
+];
+const flightHeight = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+  signDisplay: 'exceptZero',
+});
+function Brand() {
+  return (
+    <div className="brand">
+      <img className="brand-portrait" src="./explorastruct-lina-bo-bardi.webp" alt="" width="48" height="48" />
+      <b>OpenStruct</b>
+    </div>
+  );
+}
+function App() {
+  const canvasHost = useRef<HTMLDivElement>(null),
+    marker = useRef<HTMLDivElement>(null),
+    fileInput = useRef<HTMLInputElement>(null),
+    game = useRef<Game | null>(null);
+  const [v, setView] = useState<View>(initialView),
+    [help, setHelp] = useState(false),
+    [tab, setTab] = useState<'keys' | 'pad'>('keys');
+  useEffect(() => {
+    let g: Game;
+    try {
+      g = new Game(canvasHost.current!, marker.current!, setView);
+      game.current = g;
+      void g.open();
+    } catch (err) {
+      setView({
+        ...initialView,
+        phase: 'fatal',
+        error:
+          'Não foi possível iniciar o WebGL 2. Ative a aceleração gráfica do navegador ou tente outro navegador. ' +
+          (err instanceof Error ? err.message : ''),
+      });
+    }
+    return () => {
+      g?.dispose();
+      game.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    if (v.phase === 'playing' || v.phase === 'loading') return;
+    const id = requestAnimationFrame(() =>
+      document.querySelector<HTMLButtonElement>('[data-default]')?.focus({ preventScroll: true }),
+    );
+    return () => cancelAnimationFrame(id);
+  }, [v.phase, help, !!v.importInfo?.dimensions]);
+  function openHelp() {
+    setTab(v.pad ? 'pad' : 'keys');
+    setHelp(true);
+  }
+  const isMenu = v.phase === 'menu',
+    isPlay = v.phase === 'playing',
+    isOverlay = v.phase === 'paused' || v.phase === 'won';
+  const openFile = () => fileInput.current?.click();
+  const fullscreen = () => {
+    try {
+      if (document.fullscreenElement) void document.exitFullscreen();
+      else void document.documentElement.requestFullscreen().catch(() => {});
+    } catch {
+      /* Ambiente de janela nativa. */
+    }
+  };
+  return (
+    <main
+      className={'app ' + v.phase}
+      onDragOver={(e) => {
+        e.preventDefault();
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        const f = e.dataTransfer.files[0];
+        if (f && (isMenu || v.phase === 'paused' || v.phase === 'import') && !help)
+          void game.current?.open(f);
+      }}
+    >
+      <div className="viewport" ref={canvasHost} />
+      <div className="world-marker" ref={marker} hidden>
+        <i />
+        <span />
+      </div>
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".glb,.ifc,model/gltf-binary,application/x-step"
+        hidden
+        aria-label="Escolher modelo GLB ou IFC"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void game.current?.open(f);
+        }}
+      />
+      {isMenu && (
+        <>
+          <div className="menu-shade" />
+          <div className="mast" inert={help}>
+            <Brand />
+            <div className="top-actions">
+              <span className="device">
+                {v.pad ? <Gamepad2 /> : <Keyboard />}
+                {v.pad ? 'Controle conectado' : 'Teclado e mouse'}
+              </span>
+              <button
+                className="icon-button"
+                data-pad
+                title="Tela cheia"
+                aria-label="Tela cheia"
+                onClick={fullscreen}
+              >
+                <Maximize2 />
+              </button>
+            </div>
+          </div>
+          <section className="menu-panel" aria-label="Menu principal" inert={help}>
+            <h1 className="game-title" aria-label="ExploraStruct">
+              <span>EXPLORA</span>
+              <span>STRUCT</span>
+            </h1>
+            <p className="premise">
+              {v.mode === 'game'
+                ? 'Cruze os vãos, desvie das sentinelas e reative os relés.'
+                : 'Explore as lajes, vigas e escadas no seu ritmo.'}
+            </p>
+            <div className="mode-switch" aria-label="Modo de jogo">
+              <button
+                data-pad
+                disabled={!v.total}
+                aria-pressed={v.mode === 'game'}
+                onClick={() => game.current?.setMode('game')}
+              >
+                <Crosshair />
+                Desafio
+              </button>
+              <button
+                data-pad
+                aria-pressed={v.mode === 'tour'}
+                onClick={() => game.current?.setMode('tour')}
+              >
+                <MapPin />
+                Passeio
+              </button>
+            </div>
+            <div className="main-actions">
+              <button
+                data-pad
+                data-default={!help ? true : undefined}
+                className="primary"
+                onClick={() => game.current?.play()}
+              >
+                <Play fill="currentColor" />
+                <span>Jogar</span>
+                <ArrowRight className="right-icon" />
+              </button>
+              <button data-pad className="secondary" onClick={openFile}>
+                <FolderOpen />
+                <span>Abrir modelo</span>
+                <small aria-hidden="true">GLB · IFC</small>
+              </button>
+            </div>
+          </section>
+          <footer className="menu-footer" inert={help}>
+            <div className="minor-actions">
+              <button data-pad onClick={openHelp}>
+                <Gamepad2 />
+                Controles
+              </button>
+              <span />
+              <button data-pad onClick={() => game.current?.sound()}>
+                {v.sound ? <Volume2 /> : <VolumeX />}Som {v.sound ? 'ligado' : 'desligado'}
+              </button>
+              <span />
+              <button
+                data-pad
+                aria-label="Equipar drone"
+                aria-pressed={v.droneEquipped}
+                onClick={() => game.current?.equipDrone()}
+              >
+                <Fan />
+                {v.droneEquipped ? 'Drone equipado' : 'Equipar drone'}
+              </button>
+            </div>
+            <div className="model-card">
+              <div className="card-mark">
+                <Layers3 />
+              </div>
+              <div className="model-text">
+                <div className="micro">{v.original ? 'Vão Livre · cenário' : 'Cenário atual'}</div>
+                <strong title={v.model}>{v.model}</strong>
+              </div>
+              <div className="model-actions">
+                <button
+                  data-pad
+                  title="Escolher ponto de partida"
+                  aria-label="Escolher ponto de partida"
+                  onClick={() => game.current?.pickSpawn()}
+                >
+                  <MapPin />
+                </button>
+                {!v.original && (
+                  <button
+                    data-pad
+                    title="Voltar à Estação Maré"
+                    aria-label="Voltar à Estação Maré"
+                    onClick={() => void game.current?.open()}
+                  >
+                    <RotateCcw />
+                  </button>
+                )}
+              </div>
+            </div>
+          </footer>
+        </>
+      )}
+      {isPlay && (
+        <>
+          <div className="hud-top">
+            <div className="hud-player">
+              <span className="hud-logo">
+                <Layers3 />
+              </span>
+              <div>
+                <span className="micro">{v.mode === 'game' ? 'Energia' : 'Passeio'}</span>
+                {v.mode === 'game' ? (
+                  <div className="hearts" aria-label={v.hearts + ' de 3 de energia'}>
+                    {[1, 2, 3].map((n) => (
+                      <Heart key={n} size={14} className={n <= v.hearts ? 'full' : ''} />
+                    ))}
+                  </div>
+                ) : (
+                  <strong>{v.model}</strong>
+                )}
+              </div>
+            </div>
+            {v.flying && (
+              <div className="hud-flight" aria-label="Instrumentos do drone">
+                <Fan aria-hidden="true" />
+                <div>
+                  <span className="micro">Drone de exploração</span>
+                  <strong>
+                    {v.flightState === 'thrust'
+                      ? 'Propulsor ligado'
+                      : v.flightState === 'landed'
+                        ? 'Pousado'
+                        : 'Em voo'}
+                  </strong>
+                </div>
+                <span
+                  className="flight-height"
+                  title="Altura em relação ao lançamento"
+                  aria-label={
+                    'Altura em relação ao lançamento, ' +
+                    flightHeight.format(v.flightHeight) +
+                    ' metros'
+                  }
+                >
+                  {flightHeight.format(v.flightHeight)} m
+                </span>
+              </div>
+            )}
+            <div className="hud-mission">
+              {v.mode === 'game' && (
+                <>
+                  <Radio />
+                  <span>
+                    Relés{' '}
+                    <b>
+                      {v.complete} / {v.total}
+                    </b>
+                  </span>
+                </>
+              )}
+              <button aria-label="Pausar" onClick={() => game.current?.pause()}>
+                <Pause size={17} />
+              </button>
+            </div>
+          </div>
+          {v.mode === 'game' && !v.flying && (
+            <div className={'crosshair ' + (v.aim ? 'aim ' : '') + (v.target ? 'target' : '')}>
+              <i />
+              <i />
+              <i />
+              <i />
+              <b />
+            </div>
+          )}
+          <div className="hud-foot">
+            <span>
+              <kbd>{v.pad ? (v.flying ? '✕ / R1' : '✕') : 'ESPAÇO'}</kbd>{' '}
+              {v.flying ? 'Segurar para subir' : 'Saltar'}
+            </span>
+            <span>
+              <kbd>{v.flying ? (v.pad ? 'L3' : 'SHIFT') : v.pad ? '□' : 'E'}</kbd>{' '}
+              {v.flying ? 'Acelerar' : 'Impulso'}
+            </span>
+            {v.mode === 'game' && !v.flying && (
+              <span>
+                <kbd>{v.pad ? 'L2 / R2' : 'M2 / M1'}</kbd> Mirar / disparar
+              </span>
+            )}
+            {v.droneEquipped && (
+              <span>
+                <kbd>{v.pad ? '△' : 'V'}</kbd> {v.flying ? 'Recolher drone' : 'Pilotar drone'}
+              </span>
+            )}
+            {!v.locked && !v.pad && (
+              <span className="unlocked">
+                <Mouse size={13} /> Clique no cenário para capturar o mouse
+              </span>
+            )}
+          </div>
+        </>
+      )}
+      {v.phase === 'placing' && (
+        <>
+          <div className="place-cross">+</div>
+          <section className="placing-head">
+            <span className="micro">Ponto de partida</span>
+            <h2>Escolha uma laje</h2>
+            <p>
+              Clique no piso. Arraste para girar e use a roda para aproximar.
+              {v.pad ? ' No controle, mire com o analógico direito e confirme com ✕.' : ''}
+            </p>
+            <button data-pad className="text-button" onClick={() => game.current?.menu()}>
+              <ArrowLeft />
+              Voltar
+            </button>
+          </section>
+        </>
+      )}
+      {isOverlay && !help && (
+        <div className="overlay">
+          <section
+            className="dialog pause-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label={v.phase === 'won' ? 'Fase concluída' : 'Jogo pausado'}
+          >
+            <div className="dialog-accent">{v.phase === 'won' ? <Flag /> : <Pause />}</div>
+            <div className="micro">{v.model}</div>
+            <h2>{v.phase === 'won' ? 'Estação online.' : 'Em pausa.'}</h2>
+            {v.phase === 'won' ? (
+              <>
+                <p>
+                  Você reativou todos os {v.total} relés em <b>{fmtTime(v.seconds)}</b>.
+                </p>
+                <button
+                  data-pad
+                  data-default
+                  className="primary"
+                  onClick={() => game.current?.play()}
+                >
+                  <RotateCcw />
+                  Jogar de novo
+                  <ArrowRight className="right-icon" />
+                </button>
+              </>
+            ) : (
+              <>
+                <p>
+                  {v.mode === 'game'
+                    ? 'Relés ativados · ' + v.complete + ' / ' + v.total
+                    : 'Exploração livre'}{' '}
+                  <span className="separator">/</span> {fmtTime(v.seconds)}
+                </p>
+                <button
+                  data-pad
+                  data-default
+                  className="primary"
+                  onClick={() => game.current?.resume()}
+                >
+                  <Play fill="currentColor" />
+                  Continuar
+                  <ArrowRight className="right-icon" />
+                </button>
+                <button data-pad className="list-button" onClick={() => game.current?.respawn()}>
+                  <MapPin />
+                  Voltar ao ponto de retorno
+                  <ChevronRight />
+                </button>
+                <button data-pad className="list-button" onClick={openFile}>
+                  <FolderOpen />
+                  Abrir modelo
+                  <ChevronRight />
+                </button>
+                <button
+                  data-pad
+                  className="list-button equipment"
+                  aria-label="Equipar drone"
+                  aria-pressed={v.droneEquipped}
+                  onClick={() => game.current?.equipDrone()}
+                >
+                  <Fan /> Drone de exploração{' '}
+                  <strong>{v.droneEquipped ? 'Equipado' : 'Desequipado'}</strong>
+                </button>
+                <button data-pad className="list-button" onClick={openHelp}>
+                  <Gamepad2 />
+                  Controles
+                  <ChevronRight />
+                </button>
+              </>
+            )}
+            <button data-pad className="list-button" onClick={() => game.current?.menu()}>
+              <ArrowLeft />
+              Menu principal
+              <ChevronRight />
+            </button>
+          </section>
+        </div>
+      )}
+      {help && (
+        <div className="overlay">
+          <section
+            className="dialog help-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Controles"
+          >
+            <button
+              data-pad
+              data-back
+              className="close"
+              aria-label="Fechar controles"
+              onClick={() => setHelp(false)}
+            >
+              <X />
+            </button>
+            <div className="dialog-accent">
+              <Gamepad2 />
+            </div>
+            <h2>Controles</h2>
+            <div className="mode-switch">
+              <button
+                data-pad
+                data-default
+                aria-pressed={tab === 'keys'}
+                onClick={() => setTab('keys')}
+              >
+                <Keyboard />
+                Teclado e mouse
+              </button>
+              <button data-pad aria-pressed={tab === 'pad'} onClick={() => setTab('pad')}>
+                <Gamepad2 />
+                Controle
+              </button>
+            </div>
+            <dl>
+              {controls
+                .filter((c) => tab === 'keys' || c[2] !== '—')
+                .map((c) => (
+                  <div key={c[0]}>
+                    <dt>{c[0]}</dt>
+                    <dd>{c[tab === 'keys' ? 1 : 2]}</dd>
+                  </div>
+                ))}
+            </dl>
+            <p>
+              {tab === 'pad'
+                ? 'No menu, navegue pelo direcional e confirme com ✕.'
+                : 'Para disparar mirando, mantenha o botão direito pressionado e clique com o esquerdo.'}
+            </p>
+          </section>
+        </div>
+      )}
+      {v.phase === 'import' && v.importInfo && (
+        <ImportDialog
+          info={v.importInfo}
+          busy={v.busy}
+          error={v.error}
+          onCancel={() => game.current?.cancelImport()}
+          onPick={openFile}
+          onUnit={(unit) => game.current?.selectUnit(unit)}
+          onUse={(play) => void game.current?.confirmImport(play)}
+        />
+      )}
+      {v.phase === 'loading' && (
+        <div className="loading-screen">
+          <Brand />
+          <div className="loading-title">
+            Explora<em>Struct</em>
+          </div>
+          <span>
+            <LoaderCircle />
+            {v.busy}
+          </span>
+        </div>
+      )}
+      {v.phase === 'fatal' && (
+        <div className="overlay">
+          <div className="dialog">
+            <div className="dialog-accent">
+              <Power />
+            </div>
+            <h2>Início interrompido</h2>
+            <p>{v.error}</p>
+            <button className="primary" onClick={() => location.reload()}>
+              <RotateCcw />
+              Tentar novamente
+            </button>
+          </div>
+        </div>
+      )}
+      {v.error && v.phase !== 'fatal' && v.phase !== 'import' && (
+        <div className="error-toast" role="alert">
+          <CircleHelp />
+          <span>{v.error}</span>
+          <button data-pad aria-label="Fechar aviso" onClick={() => game.current?.clearError()}>
+            <X />
+          </button>
+        </div>
+      )}
+      {v.hint && (isPlay || isMenu || v.phase === 'placing') && (
+        <div className="toast" role="status">
+          <span />
+          {v.hint}
+        </div>
+      )}
+    </main>
+  );
+}
+export default App;
