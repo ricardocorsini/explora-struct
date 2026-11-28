@@ -49,10 +49,24 @@ const flightHeight = new Intl.NumberFormat('pt-BR', {
   maximumFractionDigits: 1,
   signDisplay: 'exceptZero',
 });
+const volumeFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 });
+const percentFormat = new Intl.NumberFormat('pt-BR', {
+  style: 'percent',
+  minimumFractionDigits: 2,
+});
+function formatDamage(value: number | null) {
+  return value === null ? 'Sem material estrutural' : percentFormat.format(value / 100);
+}
 function Brand() {
   return (
     <div className="brand">
-      <img className="brand-portrait" src="./explorastruct-lina-bo-bardi.webp" alt="" width="48" height="48" />
+      <img
+        className="brand-portrait"
+        src="./explorastruct-lina-bo-bardi.webp"
+        alt=""
+        width="48"
+        height="48"
+      />
       <b>OpenStruct</b>
     </div>
   );
@@ -234,6 +248,12 @@ function App() {
               <div className="model-text">
                 <div className="micro">{v.original ? 'Vão Livre · cenário' : 'Cenário atual'}</div>
                 <strong title={v.model}>{v.model}</strong>
+                {v.lastAttempt && (
+                  <small className="last-attempt">
+                    Última tentativa · {v.lastAttempt.model} ·{' '}
+                    {formatDamage(v.lastAttempt.damagePercent)}
+                  </small>
+                )}
               </div>
               <div className="model-actions">
                 <button
@@ -306,6 +326,9 @@ function App() {
               </div>
             )}
             <div className="hud-mission">
+              <span className="damage-reading">
+                Dano <b>{formatDamage(v.damagePercent)}</b>
+              </span>
               {v.mode === 'game' && (
                 <>
                   <Radio />
@@ -386,6 +409,16 @@ function App() {
             <div className="dialog-accent">{v.phase === 'won' ? <Flag /> : <Pause />}</div>
             <div className="micro">{v.model}</div>
             <h2>{v.phase === 'won' ? 'Estação online.' : 'Em pausa.'}</h2>
+            <p>
+              Dano estrutural <b>{formatDamage(v.damagePercent)}</b>
+              {v.originalVolume > 0 && (
+                <>
+                  {' '}
+                  · {volumeFormat.format(v.removedVolume)} de{' '}
+                  {volumeFormat.format(v.originalVolume)} m³ de material do jogo removidos
+                </>
+              )}
+            </p>
             {v.phase === 'won' ? (
               <>
                 <p>

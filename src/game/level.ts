@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { structuralMesh, watchStructure, type StructuralDamage } from './damage';
 import R from '@dimforge/rapier3d-compat';
 import { init, NavMesh, NavMeshQuery, Raw } from 'recast-navigation';
 import { generateSoloNavMesh } from 'recast-navigation/generators';
@@ -31,6 +32,7 @@ export interface Level {
   title: string;
   original: boolean;
   authored: boolean;
+  measureDamage: () => StructuralDamage;
   dispose: () => void;
 }
 let initialized: Promise<unknown> | undefined;
@@ -40,12 +42,12 @@ export function initEngines() {
 function collidable(obj: T.Object3D) {
   return obj instanceof T.Mesh && obj.visible && !obj.userData.decorativo;
 }
-function geometryData(root: T.Object3D) {
+function geometryData(root: T.Object3D, materialOnly = false) {
   const meshes: T.Mesh[] = [];
   let verts = 0,
     triIndices = 0;
   root.traverseVisible((obj) => {
-    if (!collidable(obj)) return;
+    if (!collidable(obj) || (materialOnly && !structuralMesh(obj))) return;
     const mesh = obj as T.Mesh,
       p = mesh.geometry.attributes.position;
     if (!p) return;
@@ -58,7 +60,7 @@ function geometryData(root: T.Object3D) {
       throw Error('O modelo excede 400 mil triângulos. Simplifique a malha e exporte novamente.');
     meshes.push(mesh);
   });
-  if (!verts || !triIndices)
+  if (!materialOnly && (!verts || !triIndices))
     throw Error('O modelo não contém superfícies triangulares para jogar.');
   const positions = new Float32Array(verts * 3),
     indices = new Uint32Array(triIndices);
@@ -363,6 +365,7 @@ export function buildLevel(asset: PreparedModel, metres: number, renderer: T.Web
       box,
       layout,
       authored,
+      measureDamage: watchStructure(placement, () => geometryData(placement, true)),
       title: asset.original ? 'Estação Maré' : asset.info.filename.replace(/\.(glb|ifc)$/i, ''),
       original: asset.original,
       dispose,

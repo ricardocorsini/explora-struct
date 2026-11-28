@@ -1,13 +1,7 @@
+import type { Attempt } from './attempts';
 import type { ImportInfo } from '../import/units';
 export type Phase =
-  | 'import'
-  | 'loading'
-  | 'menu'
-  | 'playing'
-  | 'paused'
-  | 'won'
-  | 'placing'
-  | 'fatal';
+  'import' | 'loading' | 'menu' | 'playing' | 'paused' | 'won' | 'placing' | 'fatal';
 export type Mode = 'game' | 'tour';
 export interface View {
   phase: Phase;
@@ -17,6 +11,10 @@ export interface View {
   original: boolean;
   complete: number;
   total: number;
+  damagePercent: number | null;
+  originalVolume: number;
+  removedVolume: number;
+  lastAttempt: Attempt | null;
   hearts: number;
   seconds: number;
   aim: boolean;
@@ -40,6 +38,10 @@ export const initialView: View = {
   original: true,
   complete: 0,
   total: 3,
+  damagePercent: null,
+  originalVolume: 0,
+  removedVolume: 0,
+  lastAttempt: null,
   hearts: 3,
   seconds: 0,
   aim: false,

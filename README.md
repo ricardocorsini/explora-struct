@@ -42,6 +42,12 @@ Abra **http://127.0.0.1:4173** em um navegador desktop com WebGL 2 e aceleraçã
 - **Retorno**. Ativar um relé estando sobre um piso livre atualiza seu ponto de retorno. Se cair da estrutura, você volta a esse ponto e mantém os relés ativados.
 - **Passeio**. Percorra a mesma estrutura com a movimentação completa, sem sentinelas ou objetivos. Use o alfinete ao lado de **Cenário atual** para escolher outra laje como ponto de partida.
 
+### Dano estrutural
+
+Nos modos Passeio e Desafio, o HUD mostra a fração do material original que desapareceu durante a tentativa. A pausa também mostra os volumes de jogo em m³. A malha de referência é fixada em metros ao preparar o cenário. As superfícies abertas recebem uma camada de células. O interior dos sólidos é preenchido e peças coincidentes ocupam cada célula uma única vez. A resolução se adapta ao tamanho e à densidade do modelo. O percentual mede a geometria da partida.
+
+No IFC, a medição usa as classes de elementos de construção e estrutura, incluindo paredes, lajes, vigas, pilares, fundações e escadas. No GLB, considera a geometria jogável visível e ignora objetos marcados com `extras.decorativo: true` ou `extras.structural: false`. O pulso das sentinelas e relés preserva o material. A tela inicial mostra o dano da última tentativa. As últimas 100 tentativas ficam neste navegador, com o modelo, modo, horário de término e volumes.
+
 ### Controles
 
 | Ação | Teclado e mouse | Controle com layout PlayStation |

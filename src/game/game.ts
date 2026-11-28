@@ -1,5 +1,6 @@
 import * as T from 'three';
 import R from '@dimforge/rapier3d-compat';
+import { readAttempts, saveAttempt, type Attempt } from './attempts';
 import { Scenery } from './scenery';
 import { Input } from './input';
 import { Player } from './player';
@@ -28,6 +29,36 @@ export class Game {
   private raf = 0;
   private prior = 0;
   private elapsed = 0;
+  private attemptActive = false;
+  private nextDamageCheck = 0;
+  private onPageHide = (event: PageTransitionEvent) => {
+    if (!event.persisted) this.finishAttempt('interrompida');
+  };
+
+  private sampleDamage() {
+    const damage = this.level!.measureDamage();
+    const sample = {
+      damagePercent: damage.originalVolume ? damage.percent : null,
+      originalVolume: damage.originalVolume,
+      removedVolume: damage.removedVolume,
+    };
+    this.patch(sample);
+    return sample;
+  }
+
+  private finishAttempt(outcome: Attempt['outcome']) {
+    if (!this.attemptActive || !this.level) return;
+    this.attemptActive = false;
+    const row: Attempt = {
+      model: this.view.model,
+      mode: this.view.mode,
+      outcome,
+      endedAt: new Date().toISOString(),
+      ...this.sampleDamage(),
+    };
+    saveAttempt(row);
+    this.patch({ lastAttempt: row });
+  }
   private debt = 0;
   private clock = 0;
   private hintUntil = 0;
@@ -73,12 +104,15 @@ export class Game {
       /* Preferências opcionais. */
     }
     this.patch({ sound: this.audio.enabled });
+    this.patch({ lastAttempt: readAttempts().at(-1) ?? null });
+    window.addEventListener('pagehide', this.onPageHide);
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
     this.resize();
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.pause();
+      this.finishAttempt('interrompida');
       this.patch({
         phase: 'fatal',
         error: 'A placa de vídeo perdeu o contexto 3D. Reabra o jogo para continuar.',
@@ -211,6 +245,7 @@ export class Game {
       candidate.dispose();
       throw err;
     }
+    this.finishAttempt('interrompida');
     this.releaseLevel();
     this.level = candidate;
     this.player = player;
@@ -298,6 +333,10 @@ export class Game {
   play() {
     if (!this.level || !this.mission || !this.player || this.view.phase === 'loading') return;
     this.audio.unlock();
+    this.finishAttempt('interrompida');
+    this.attemptActive = true;
+    this.nextDamageCheck = 0;
+    this.sampleDamage();
     this.mission.reset();
     this.player.armed = this.view.mode === 'game';
     this.player.checkpoint.copy(this.level.layout.spawn);
@@ -332,6 +371,7 @@ export class Game {
   }
   pause() {
     if (this.view.phase !== 'playing') return;
+    this.sampleDamage();
     this.patch({ phase: 'paused', aim: false, target: false });
     if (this.player) this.player.scout.thrusting = false;
     this.audio.thruster(false);
@@ -342,6 +382,7 @@ export class Game {
     if (this.view.phase === 'paused') this.enter();
   }
   menu() {
+    this.finishAttempt('interrompida');
     this.input.clear();
     this.player?.scout.recall();
     this.audio.thruster(false);
@@ -507,6 +548,10 @@ export class Game {
     const phase = this.view.phase;
     if (phase === 'playing') {
       const drone = player.scout;
+      if (this.clock >= this.nextDamageCheck) {
+        this.sampleDamage();
+        this.nextDamageCheck = this.clock + 0.5;
+      }
       if (this.input.toggleDrone) {
         this.input.toggleDrone = false;
         if (!mission.complete) this.toggleFlight(player);
@@ -556,6 +601,7 @@ export class Game {
       if (mission.complete && game) {
         this.winAt += dt;
         if (this.winAt > 0.46) {
+          this.finishAttempt('concluída');
           this.patch({ phase: 'won', hint: '', aim: false, target: false });
           this.input.clear();
           if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
@@ -576,6 +622,8 @@ export class Game {
     this.renderer.render(this.stage.scene, this.camera);
   };
   dispose() {
+    window.removeEventListener('pagehide', this.onPageHide);
+    this.finishAttempt('interrompida');
     this.disposed = true;
     this.discardImport();
     cancelAnimationFrame(this.raf);
