@@ -589,6 +589,21 @@ kbd {
   padding: 2px 4px;
   color: white;
 }
+.hud-tool {
+  position: absolute;
+  right: 3%;
+  bottom: 16%;
+  display: grid;
+  gap: 3px;
+  padding: 8px 12px;
+  border-left: 3px solid #72dccc;
+  border-radius: 3px;
+  background: #112a2ce6;
+  color: #edf4e9;
+  pointer-events: none;
+  font-size: 12px;
+}
+.hud-tool strong { font-size: 15px; }
 .crosshair,
 .place-cross {
   position: absolute;

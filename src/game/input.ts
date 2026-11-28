@@ -1,4 +1,4 @@
-import type { Phase } from './types';
+import type { CutSize, Phase, Tool } from './types';
 
 interface Hooks {
   phase: () => Phase;
@@ -11,6 +11,34 @@ interface Hooks {
 const dead = (v: number) => Math.sign(v) * Math.max(0, (Math.abs(v) - 0.15) / 0.85);
 const PRIMARY = 1;
 const SECONDARY = 2;
+// Medir o botão nos eventos de entrada mantém um toque curto mesmo entre quadros lentos.
+export class CutTrigger {
+  private down = false;
+  private started: number | null = null;
+  private released: CutSize | null = null;
+
+  sizeAt(now: number): CutSize {
+    return this.started !== null && now - this.started >= 550 ? 'pilot' : 'drone';
+  }
+  setPressed(pressed: boolean, now: number) {
+    if (pressed === this.down) return;
+    this.down = pressed;
+    if (pressed) this.started = now;
+    else {
+      if (this.started !== null) this.released = this.sizeAt(now);
+      this.started = null;
+    }
+  }
+  takeReleased() {
+    const released = this.released;
+    this.released = null;
+    return released;
+  }
+  cancel() {
+    this.started = this.released = null;
+  }
+}
+
 export class Input {
   readonly keys = new Set<string>();
   moveX = 0;
@@ -25,6 +53,9 @@ export class Input {
   dash = false;
   recenter = false;
   toggleDrone = false;
+  selectTool: Tool | null = null;
+  readonly cut = new CutTrigger();
+  private padFire = false;
   lookX = 0;
   lookY = 0;
   zoom = 0;
@@ -89,16 +120,21 @@ export class Input {
           'KeyF',
           'KeyQ',
           'KeyV',
+          'Digit1',
+          'Digit2',
         ];
         if (!controls.includes(e.code)) return;
         e.preventDefault();
         this.padActive = false;
         this.keys.add(e.code);
+        if (e.code === 'KeyF') this.syncTrigger();
         if (!e.repeat) {
           if (e.code === 'Space') this.jump = true;
           if (e.code === 'KeyE') this.dash = true;
           if (e.code === 'KeyC') this.recenter = true;
           if (e.code === 'KeyF') this.firePressed = true;
+          if (e.code === 'Digit1') this.selectTool = 'pulse';
+          if (e.code === 'Digit2') this.selectTool = 'cutter';
           if (e.code === 'KeyV') this.toggleDrone = true;
         }
       },
@@ -108,6 +144,7 @@ export class Input {
       'keyup',
       (e) => {
         this.keys.delete(e.code);
+        if (e.code === 'KeyF') this.syncTrigger();
       },
       o,
     );
@@ -118,6 +155,7 @@ export class Input {
         if (hooks.phase() !== 'playing') return;
         this.padActive = false;
         this.mouseButtons = e.buttons;
+        this.syncTrigger();
         if (e.button === 0) {
           this.firePressed = true;
           this.requestLock();
@@ -129,6 +167,7 @@ export class Input {
       'mouseup',
       (e) => {
         this.mouseButtons &= e.buttons;
+        this.syncTrigger();
       },
       o,
     );
@@ -167,6 +206,8 @@ export class Input {
         this.initial = undefined;
         this.mouseButtons = 0;
         this.firePressed = false;
+        this.cut.cancel();
+        this.syncTrigger();
       },
       o,
     );
@@ -306,6 +347,8 @@ export class Input {
         this.moveZ /= mag;
       }
       this.aim = !!(this.mouseButtons & SECONDARY) || !!buttons[6] || this.keys.has('KeyQ');
+      this.padFire = !!buttons[7];
+      this.syncTrigger();
       const wantsFire =
         this.firePressed ||
         !!(this.mouseButtons & PRIMARY) ||
@@ -324,6 +367,8 @@ export class Input {
       this.jump ||= edge(0);
       this.dash ||= edge(2);
       this.toggleDrone ||= edge(3);
+      if (edge(14)) this.selectTool = 'pulse';
+      if (edge(15)) this.selectTool = 'cutter';
       this.recenter ||= edge(11);
       this.lookX +=
         (rx + Number(this.keys.has('ArrowRight')) - Number(this.keys.has('ArrowLeft'))) *
@@ -360,7 +405,11 @@ export class Input {
     }
     this.previous = buttons;
   }
+  private syncTrigger() {
+    this.cut.setPressed(!!(this.mouseButtons & PRIMARY) || this.keys.has('KeyF') || this.padFire, performance.now());
+  }
   handOver() {
+    this.cut.cancel();
     this.waitForFireRelease ||= this.fire;
     this.firePressed = this.jump = this.dash = this.fire = this.recenter = false;
   }
@@ -368,7 +417,12 @@ export class Input {
     this.keys.clear();
     this.mouseButtons = 0;
     this.firePressed = false;
-    this.toggleDrone = this.waitForFireRelease = false;
+    this.selectTool = null;
+    this.padFire = !!this.previous[7];
+    this.syncTrigger();
+    this.cut.cancel();
+    this.toggleDrone = false;
+    this.waitForFireRelease = !!this.previous[7];
     this.dragPointer = undefined;
     this.jump = this.dash = this.recenter = this.aim = this.fire = this.jumpHeld = false;
     this.jetHeld = false;

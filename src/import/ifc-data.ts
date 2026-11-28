@@ -2,6 +2,7 @@ import type { LengthUnit } from './units';
 
 export interface IfcBatch {
   structural: boolean;
+  cuttable: boolean;
   color: [number, number, number, number];
   positions: Float32Array;
   normals: Float32Array;

@@ -5,6 +5,8 @@ const packages = [
   'react-dom',
   'scheduler',
   'three',
+  'three-bvh-csg',
+  'three-mesh-bvh',
   'lucide-react',
   '@fontsource/barlow',
   '@fontsource/barlow-condensed',

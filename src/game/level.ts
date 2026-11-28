@@ -1,4 +1,6 @@
 import * as T from 'three';
+import type { CutSize } from './types';
+import { makeCut, type CutTarget } from './cutter';
 import { structuralMesh, watchStructure, type StructuralDamage } from './damage';
 import R from '@dimforge/rapier3d-compat';
 import { init, NavMesh, NavMeshQuery, Raw } from 'recast-navigation';
@@ -33,6 +35,9 @@ export interface Level {
   original: boolean;
   authored: boolean;
   measureDamage: () => StructuralDamage;
+  cuttable: T.Mesh[];
+  readonly hasCuts: boolean;
+  cut: (target: CutTarget, size: CutSize) => boolean;
   dispose: () => void;
 }
 let initialized: Promise<unknown> | undefined;
@@ -42,7 +47,7 @@ export function initEngines() {
 function collidable(obj: T.Object3D) {
   return obj instanceof T.Mesh && obj.visible && !obj.userData.decorativo;
 }
-function geometryData(root: T.Object3D, materialOnly = false) {
+function geometryData(root: T.Object3D, materialOnly = false, allowEmpty = false) {
   const meshes: T.Mesh[] = [];
   let verts = 0,
     triIndices = 0;
@@ -60,7 +65,7 @@ function geometryData(root: T.Object3D, materialOnly = false) {
       throw Error('O modelo excede 400 mil triângulos. Simplifique a malha e exporte novamente.');
     meshes.push(mesh);
   });
-  if (!materialOnly && (!verts || !triIndices))
+  if (!materialOnly && !allowEmpty && (!verts || !triIndices))
     throw Error('O modelo não contém superfícies triangulares para jogar.');
   const positions = new Float32Array(verts * 3),
     indices = new Uint32Array(triIndices);
@@ -245,6 +250,25 @@ export function setLevelSpawn(level: Level, point: T.Vector3) {
       level.box,
     );
 }
+function navigation(positions: Float32Array, indices: Uint32Array, dim: T.Vector3):
+  { nav?: NavMesh; query?: NavMeshQuery } {
+  const cs = Math.max(0.145, dim.x / 800, dim.z / 800),
+    ch = Math.max(0.075, dim.y / 6000);
+  const mesh = generateSoloNavMesh(positions, indices, {
+    cs,
+    ch,
+    walkableHeight: Math.ceil(1.65 / ch),
+    walkableClimb: Math.floor(0.32 / ch),
+    walkableRadius: Math.ceil(0.29 / cs),
+    walkableSlopeAngle: 48,
+    minRegionArea: 3,
+    mergeRegionArea: 16,
+    maxSimplificationError: 1.15,
+  });
+  Raw.destroy(mesh.intermediates.buildContext.raw);
+  return mesh.success ? { nav: mesh.navMesh, query: new NavMeshQuery(mesh.navMesh) } : {};
+}
+
 /** Em caso de erro, o modelo preparado continua disponível para corrigir a unidade. */
 export function buildLevel(
   asset: PreparedModel,
@@ -318,6 +342,15 @@ export function buildLevel(
           }
       }
     });
+    const cuttable: T.Mesh[] = [];
+    placement.traverseVisible(node => {
+      if (!structuralMesh(node) || node instanceof T.InstancedMesh || Array.isArray(node.material)) return;
+      for (let parent: T.Object3D | null = node; parent; parent = parent.parent) {
+        if (parent.userData.recortavel === undefined) continue;
+        if (parent.userData.recortavel === true) cuttable.push(node);
+        break;
+      }
+    });
     const { positions, indices } = geometryData(model);
     world = new R.World({ x: 0, y: -24, z: 0 });
     world.timestep = FIXED;
@@ -325,24 +358,7 @@ export function buildLevel(
       R.ColliderDesc.trimesh(positions, indices, R.TriMeshFlags.FIX_INTERNAL_EDGES),
     );
     world.step();
-    const cs = Math.max(0.145, dim.x / 800, dim.z / 800),
-      ch = Math.max(0.075, dim.y / 6000);
-    const mesh = generateSoloNavMesh(positions, indices, {
-      cs,
-      ch,
-      walkableHeight: Math.ceil(1.65 / ch),
-      walkableClimb: Math.floor(0.32 / ch),
-      walkableRadius: Math.ceil(0.29 / cs),
-      walkableSlopeAngle: 48,
-      minRegionArea: 3,
-      mergeRegionArea: 16,
-      maxSimplificationError: 1.15,
-    });
-    Raw.destroy(mesh.intermediates.buildContext.raw);
-    if (mesh.success) {
-      nav = mesh.navMesh;
-      query = new NavMeshQuery(nav);
-    }
+    ({ nav, query } = navigation(positions, indices, dim));
     const start = authoredSpawn && safeFloor(world, authoredSpawn, terrain);
     const spawn = start || autoSpawn(world, terrain, positions, indices, box, query);
     const authored = !!start && relays.length > 0;
@@ -362,11 +378,46 @@ export function buildLevel(
       panel.position.copy(model.worldToLocal(s.pos));
       model.add(panel);
     }
+    let hasCuts = false;
+    function cut(target: CutTarget, size: CutSize) {
+      if (!cuttable.includes(target.mesh)) return false;
+      const next = makeCut(target, size);
+      if (!next) return false;
+      const mesh = target.mesh, prior = mesh.geometry;
+      mesh.geometry = next;
+      try {
+        const data = geometryData(placement, false, true);
+        const paths = data.indices.length ? navigation(data.positions, data.indices, dim) : {};
+        try {
+          if (data.indices.length) {
+            terrain.setShape(new R.TriMesh(data.positions, data.indices, R.TriMeshFlags.FIX_INTERNAL_EDGES));
+          } else terrain.setEnabled(false);
+        } catch (err) {
+          paths.query?.destroy();
+          paths.nav?.destroy();
+          throw err;
+        }
+        query?.destroy();
+        nav?.destroy();
+        ({ nav, query } = paths);
+      } catch (err) {
+        mesh.geometry = prior;
+        next.dispose();
+        throw err;
+      }
+      let shared = false;
+      model.traverse(node => { if (node instanceof T.Mesh && node.geometry === prior) shared = true; });
+      if (!shared) prior.dispose();
+      hasCuts = true;
+      return true;
+    }
     return {
       model,
       world,
-      nav,
-      query,
+      get nav() { return nav; },
+      get query() { return query; },
+      cuttable, cut,
+      get hasCuts() { return hasCuts; },
       terrain,
       box,
       layout,

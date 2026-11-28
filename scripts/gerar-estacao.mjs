@@ -40,10 +40,10 @@ const batches = new Map();
 let section = 'Fundação',
   next = 47;
 const rand = () => (next = (next * 1664525 + 1013904223) >>> 0) / 4294967296;
-function store(geo, mat, solid = true) {
+function store(geo, mat, solid = true, cuttable = false) {
   const key = [section, mat, solid ? 'estrutura' : 'detalhe'].join('|');
   let group = batches.get(key);
-  if (!group) batches.set(key, (group = []));
+  if (!group && !cuttable) batches.set(key, (group = []));
   const pos = geo.attributes.position;
   const rgb = [];
   const tint = 0.91 + rand() * 0.09;
@@ -58,13 +58,18 @@ function store(geo, mat, solid = true) {
     else geo.attributes.uv.setXY(i, (nx > 0.6 ? pos.getZ(i) : pos.getX(i)) / 3, pos.getY(i) / 3);
   }
   geo.setAttribute('color', new T.Float32BufferAttribute(rgb, 3));
-  group.push(geo);
+  if (cuttable) {
+    const mesh = new T.Mesh(geo, materials[mat]);
+    mesh.name = section + ' · recorte ' + scene.children.length;
+    mesh.userData.recortavel = true;
+    scene.add(mesh);
+  } else group.push(geo);
 }
 function box(x, y, z, w, h, d, m = 'concreto', solid = true) {
   store(new T.BoxGeometry(w, h, d).translate(x, y, z), m, solid);
 }
 function slab(x0, x1, z0, z1, y, t = 0.4, mat = 'calcario') {
-  box((x0 + x1) / 2, y - t / 2, (z0 + z1) / 2, x1 - x0, t, z1 - z0, mat);
+  store(new T.BoxGeometry(x1 - x0, t, z1 - z0).translate((x0 + x1) / 2, y - t / 2, (z0 + z1) / 2), mat, true, true);
 }
 function rod(a, b, r, m = 'aco', solid = false, sides = 8) {
   const A = new T.Vector3(...a),
@@ -146,6 +151,9 @@ for (let z = 9; z < 16; z += 1) {
   box(0, 0.006, z, 0.1, 0.012, 0.45, 'branco', false);
   for (const x of [-2.12, 2.12]) box(x, 0.12, z, 0.16, 0.24, 0.3, 'laranja', false);
 }
+// Painel do cais visível a partir do ponto de partida. Há passagem pelas laterais.
+section = 'Painel do cais';
+store(new T.BoxGeometry(4.8, 3.2, 0.26).translate(0, 1.6, 6.8), 'pintura', true, true);
 section = 'Pórticos';
 for (const x of [-10.9, -4.8, 3.35, 10.85])
   for (const z of [-6.9, 1.6, 7.46]) {

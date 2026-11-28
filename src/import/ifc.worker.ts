@@ -101,6 +101,7 @@ function projectUnit(api: IfcAPI, model: number): LengthUnit | null {
 type Solid = { vertices: Float32Array; indices: Uint32Array };
 type Placement = { solid: Solid; matrix: Matrix4 };
 interface BatchPlan {
+  cuttable: boolean;
   structural: boolean;
   color: IfcBatch['color'];
   placements: Placement[];
@@ -134,9 +135,11 @@ function tessellate(api: IfcAPI, model: number) {
       }
       const type = api.GetLineType(model, mesh.expressID);
       if (excluded.has(type)) return;
+      const typeName = api.GetNameFromTypeCode(type).toUpperCase();
+      const cuttable = /^IFC(WALL|SLAB)(STANDARDCASE|ELEMENTEDCASE)?$/.test(typeName);
       const structural =
         /^IFC(BEAM|COLUMN|MEMBER|PLATE|SLAB|WALL|FOOTING|PILE|STAIR|STAIRFLIGHT|RAMP|RAMPFLIGHT|ROOF|DEEPFOUNDATION|CAISSONFOUNDATION|REINFORCINGBAR|REINFORCINGMESH|TENDON|BUILTELEMENT|BUILDINGELEMENTPROXY)(STANDARDCASE|ELEMENTEDCASE)?$/.test(
-          api.GetNameFromTypeCode(type).toUpperCase(),
+          typeName,
         );
       for (let i = 0; i < mesh.geometries.size(); i++) {
         const placed = mesh.geometries.get(i);
@@ -170,10 +173,11 @@ function tessellate(api: IfcAPI, model: number) {
           );
         const { x, y, z, w } = placed.color;
         const color: IfcBatch['color'] = placed.hasColor ? [x, y, z, w] : [0.82, 0.81, 0.77, 1];
-        const key = Number(structural) + ':' + color.map((c) => Math.round(c * 255)).join('.');
+        const element = cuttable ? mesh.expressID + '/' + i : Number(structural);
+        const key = element + ':' + color.map((c) => Math.round(c * 255)).join('.');
         let group = groups.get(key);
         if (!group) {
-          group = { structural, color, placements: [], vertices: 0, indices: 0 };
+          group = { cuttable, structural, color, placements: [], vertices: 0, indices: 0 };
           groups.set(key, group);
         }
         const matrix = new Matrix4().fromArray(placed.flatTransformation);
@@ -220,7 +224,7 @@ function tessellate(api: IfcAPI, model: number) {
         indices[idx++] = base + solid.indices[j + (mirror ? 1 : 2)];
       }
     }
-    batches.push({ structural: g.structural, color: g.color, positions, normals, indices });
+    batches.push({ cuttable: g.cuttable, structural: g.structural, color: g.color, positions, normals, indices });
   }
   return batches;
 }

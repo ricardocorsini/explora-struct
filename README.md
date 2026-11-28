@@ -71,6 +71,16 @@ No Desafio, a câmera fica sobre o ombro direito e deixa o personagem à esquerd
 
 Um toque dá um salto curto. Segure o botão para alcançar mais altura. Você pode usar um impulso no ar antes do próximo pouso. Se o navegador liberar o mouse, clique no cenário para capturá-lo novamente. No menu do jogo, **Controles** mostra os comandos. Para detectar o gamepad, pressione um botão após conectá-lo. O mapeamento usa o padrão Web Gamepad.
 
+### Emissor de recorte
+
+Na Estação Maré, experimente o **painel verde à frente do cais**. A pé, equipe o emissor com **2** ou **→** no direcional. O anel na superfície indica a posição e o tamanho da abertura. Aproxime-se até ele aparecer. **1** ou **←** volta ao pulso.
+
+- **Toque e solte** o botão esquerdo, **F** ou **R2** para abrir uma passagem de **1,20 m** para o drone.
+- **Segure por 0,55 s** até o anel aumentar e solte para abrir uma passagem de **2,30 m** para o personagem. Numa parede, mire perto da altura do tronco para alcançar a abertura a pé.
+- No **Desafio**, cada tentativa começa com **duas cargas grandes**. Um recorte grande concluído consome uma carga. As pequenas são livres. No **Passeio**, os dois tamanhos são livres.
+
+A ferramenta alcança superfícies a até 12 m do personagem e atravessa até 2,5 m da peça atingida. O painel do cais e as lajes da Estação aceitam recortes. No IFC, o jogo identifica paredes e lajes. No GLB, marque a malha sólida (ou seu grupo) com `extras.recortavel: true`. Use uma malha estática fechada com um material por primitiva. O recorte altera a cópia da partida, entra no medidor de dano e permanece ao alternar para o drone. Ao iniciar outra tentativa, a geometria é restaurada.
+
 ### Pilotar o drone
 
 O drone de exploração começa equipado na mochila. A opção **Drone equipado** no menu e **Drone de exploração** na pausa permitem mudar essa escolha. Ela fica salva neste navegador. O equipamento está disponível no **Passeio** e no **Desafio**, tanto na Estação Maré quanto nos seus modelos IFC e GLB.

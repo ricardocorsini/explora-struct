@@ -136,3 +136,31 @@ test('triângulo alterna o drone e cruz ou R1 sustentam o propulsor', (t) => {
   sample();
   assert.equal(input.toggleDrone, true);
 });
+
+test('1/2 e as bordas do direcional selecionam os dois emissores', t => {
+  const { input, sample } = mouseSession(t);
+  const key = code => window.dispatchEvent(Object.assign(new Event('keydown'), { code }));
+  key('Digit2');
+  assert.equal(input.selectTool, 'cutter');
+  key('Digit1');
+  assert.equal(input.selectTool, 'pulse');
+  const buttons = Array.from({ length: 17 }, () => ({ value: 0, pressed: false }));
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true,
+    value: { getGamepads: () => [{ connected: true, index: 0, id: 'Controle', axes: [], buttons }] },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'navigator', original);
+    else delete globalThis.navigator;
+  });
+  buttons[15].pressed = true;
+  sample();
+  assert.equal(input.selectTool, 'cutter');
+  input.selectTool = null;
+  sample();
+  assert.equal(input.selectTool, null);
+  buttons[15].pressed = false;
+  buttons[14].pressed = true;
+  sample();
+  assert.equal(input.selectTool, 'pulse');
+});

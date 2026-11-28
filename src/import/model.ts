@@ -117,6 +117,7 @@ export async function prepareModel(
         });
         const mesh = new T.Mesh(geo, material);
         mesh.userData.structural = part.structural;
+        mesh.userData.recortavel = part.cuttable;
         content.add(mesh);
       }
     } else {

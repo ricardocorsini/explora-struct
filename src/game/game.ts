@@ -3,6 +3,7 @@ import R from '@dimforge/rapier3d-compat';
 import { readAttempts, resolveOutcome, saveAttempt, type Attempt } from './attempts';
 import { Scenery } from './scenery';
 import { Input } from './input';
+import { cutRadii, findCutTarget, largeCharges, previewRing } from './cutter';
 import { Player } from './player';
 import { Mission } from './mission';
 import { AudioFX } from './audio';
@@ -19,6 +20,9 @@ export class Game {
   private camera = new T.PerspectiveCamera(44, 1, 0.055, 1100);
   private input: Input;
   private audio = new AudioFX();
+  private ring = previewRing();
+  private cutRay = new T.Ray();
+  private chest = new T.Vector3();
   private level?: Level;
   private sourceFile?: File;
   private metresPerSourceUnit = 1;
@@ -81,6 +85,7 @@ export class Game {
     private marker: HTMLDivElement,
     private update: (v: View) => void,
   ) {
+    this.stage.scene.add(this.ring);
     this.renderer = new T.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
@@ -300,7 +305,7 @@ export class Game {
   setMode(mode: Mode) {
     if (this.view.phase !== 'menu' || (mode === 'game' && !this.view.total)) return;
     this.patch({ mode });
-    if (this.mission) this.mission.root.visible = mode === 'game';
+    this.mission?.showObjectives(mode === 'game');
   }
   equipDrone() {
     if (this.view.phase !== 'menu' && this.view.phase !== 'paused') return;
@@ -324,6 +329,7 @@ export class Game {
       this.hint('Aproxime-se de um espaço livre para lançar o drone.');
       return;
     }
+    this.cancelCut();
     this.input.handOver();
     this.audio.play(drone.active ? 'launch' : 'recall');
     this.patch({ flying: drone.active, aim: false, target: false, hint: '' });
@@ -343,7 +349,7 @@ export class Game {
     const phase = this.view.phase;
     if (!this.level || (phase !== 'menu' && phase !== 'won' && phase !== 'lost')) return;
     this.audio.unlock();
-    if (this.level.measureDamage().removedVolume === 0) {
+    if (!this.level.hasCuts && this.level.measureDamage().removedVolume === 0) {
       this.startAttempt();
       return;
     }
@@ -372,6 +378,8 @@ export class Game {
   }
   private startAttempt() {
     if (!this.level || !this.mission || !this.player) return;
+    this.cancelCut();
+    this.patch({ tool: this.view.mode === 'game' ? 'pulse' : null, largeCharges, largeCut: false });
     this.attemptActive = true;
     this.nextDamageCheck = 0;
     this.sampleDamage();
@@ -379,7 +387,7 @@ export class Game {
     this.player.armed = this.view.mode === 'game';
     this.player.checkpoint.copy(this.level.layout.spawn);
     this.player.reset(true);
-    this.mission.root.visible = this.view.mode === 'game';
+    this.mission.showObjectives(this.view.mode === 'game');
     this.elapsed = this.winAt = this.debt = 0;
     this.patch({ hearts: 3, complete: 0, seconds: 0, flying: false, hint: '', error: '' });
     this.enter();
@@ -414,6 +422,7 @@ export class Game {
     this.releaseControls();
   }
   private releaseControls() {
+    this.cancelCut();
     if (this.player) this.player.scout.thrusting = false;
     this.audio.thruster(false);
     this.input.clear();
@@ -515,7 +524,7 @@ export class Game {
   private preview() {
     if (!this.level || !this.player) return;
     this.player.actor.root.visible = false;
-    this.mission!.root.visible = this.view.mode === 'game';
+    this.mission!.showObjectives(this.view.mode === 'game');
     const own = this.level.original,
       placing = this.view.phase === 'placing',
       box = this.level.box;
@@ -590,6 +599,58 @@ export class Game {
     const text = Math.round(dist) + ' m';
     if (span.textContent !== text) span.textContent = text;
   }
+  private cancelCut() {
+    this.input.cut.cancel();
+    this.ring.visible = false;
+    this.patch({ largeCut: false });
+  }
+  private aimCutter(level: Level, player: Player, now: number) {
+    const released = this.input.cut.takeReleased();
+    const size = released ?? this.input.cut.sizeAt(now);
+    const ray = this.cutRay;
+    ray.origin.copy(this.camera.position);
+    this.camera.getWorldDirection(ray.direction);
+    const distance = level.terrain.castRay(new R.Ray(ray.origin, ray.direction), 18, false);
+    let target = findCutTarget(level.cuttable, ray, distance);
+    if (target) {
+      this.chest.copy(player.feet);
+      this.chest.y += 1.2;
+      const line = this.dir.subVectors(target.point, this.chest);
+      const reach = line.length();
+      const block = level.terrain.castRay(new R.Ray(this.chest, line.normalize()), reach, false);
+      if (reach > 12 || (block >= 0 && block < reach - 0.04)) target = null;
+    }
+    const large = size === 'pilot';
+    const metered = large && this.view.mode === 'game';
+    const empty = metered && !this.view.largeCharges;
+    this.patch({ largeCut: large });
+    this.ring.visible = !!target;
+    if (target) {
+      this.ring.position.copy(target.point).addScaledVector(target.normal, 0.012);
+      this.ring.quaternion.setFromUnitVectors(T.Object3D.DEFAULT_UP, target.normal);
+      this.ring.rotateX(-Math.PI / 2);
+      this.ring.scale.setScalar(cutRadii[size]);
+      this.ring.material.color.setHex(empty ? 0xff806e : large ? 0xffc16b : 0x75ffe4);
+      if (player.weaponRaised) player.actor.pointEmitter(target.point);
+    }
+    if (released) {
+      if (!target) this.hint('Aproxime-se e mire em uma face recortável.');
+      else if (empty) this.hint('As duas cargas grandes desta tentativa já foram usadas.');
+      else {
+        try {
+          if (level.cut(target, size)) {
+            if (metered) this.patch({ largeCharges: this.view.largeCharges - 1 });
+            this.nextDamageCheck = 0;
+            this.audio.play('relay');
+            this.hint(large ? 'Passagem para o personagem aberta.' : 'Passagem para o drone aberta.');
+          } else this.hint('O recorte não removeu material.');
+        } catch {
+          this.hint('Esta geometria não permite concluir o recorte.');
+        }
+      }
+    }
+    return !!target && !empty;
+  }
   private frame = (now: number) => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.frame);
@@ -609,6 +670,14 @@ export class Game {
         this.input.toggleDrone = false;
         if (!mission.complete) this.toggleFlight(player);
       }
+      const selection = this.input.selectTool;
+      this.input.selectTool = null;
+      if (selection && !drone.active) {
+        this.cancelCut();
+        this.input.handOver();
+        player.armed = true;
+        this.patch({ tool: selection });
+      }
       if (drone.active) drone.look(this.input);
       else player.look(this.input, dt);
       this.debt += dt;
@@ -619,6 +688,8 @@ export class Game {
         player.step(FIXED, drone.active ? undefined : this.input);
         if (game && !mission.complete) mission.step(FIXED, player);
         if (player.feet.y < deathY) {
+          this.cancelCut();
+          this.input.handOver();
           mission.revive(player);
           this.hint('De volta ao ponto de retorno.');
         } else if (drone.active && drone.position.y < deathY) {
@@ -637,11 +708,13 @@ export class Game {
         drone.frame(this.camera, this.debt / FIXED, dt, this.elapsed);
       } else player.frame(this.camera, this.debt / FIXED, dt, this.elapsed);
       this.audio.thruster(drone.active && drone.thrusting);
-      const target =
-        !drone.active && game && !mission.complete
-          ? mission.aim(this.camera, player, this.input.fire)
-          : false;
-      if (game) mission.frame(this.elapsed, dt);
+      let target = false;
+      if (!drone.active && !mission.complete && player.armed) {
+        target = this.view.tool === 'cutter'
+          ? this.aimCutter(level, player, now)
+          : mission.aim(this.camera, player, this.input.fire);
+      }
+      mission.frame(this.elapsed, dt);
       this.patch({
         hearts: mission.hearts,
         complete: mission.count,

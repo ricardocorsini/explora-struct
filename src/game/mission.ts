@@ -35,6 +35,7 @@ const up = new T.Vector3(0, 1, 0),
   flashGeo = new T.IcosahedronGeometry(1, 0);
 export class Mission {
   readonly root = new T.Group();
+  private objectives = new T.Group();
   readonly bots: Bot[] = [];
   readonly beacons: Beacon[] = [];
   hearts = 3;
@@ -53,17 +54,18 @@ export class Mission {
     private audio: AudioFX,
     private tell: (s: string) => void,
   ) {
+    this.root.add(this.objectives);
     level.layout.relays.forEach((p, i) => {
       const art = relay(i);
       art.root.position.copy(p);
-      this.root.add(art.root);
+      this.objectives.add(art.root);
       this.beacons.push({ art, on: false });
     });
     for (const patrol of level.layout.patrols) {
       if (!patrol.length) continue;
       const art = drone();
       art.root.position.copy(patrol[0]);
-      this.root.add(art.root);
+      this.objectives.add(art.root);
       this.bots.push({
         art,
         patrol,
@@ -74,6 +76,9 @@ export class Mission {
         chasing: false,
       });
     }
+  }
+  showObjectives(visible: boolean) {
+    this.objectives.visible = visible;
   }
   reset() {
     this.count = 0;
@@ -177,6 +182,7 @@ export class Mission {
     let distance = hit >= 0 ? hit : max,
       robot: Bot | undefined,
       beacon: Beacon | undefined;
+    if (!this.objectives.visible) return { distance, point: origin.clone().addScaledVector(dir, distance) };
     this.ray.set(origin, dir);
     for (const b of this.bots) {
       if (b.stun > 0) continue;
@@ -269,7 +275,6 @@ export class Mission {
     return !!hit.robot || !!hit.beacon;
   }
   step(dt: number, player: Player) {
-    this.cooldown = Math.max(0, this.cooldown - dt);
     this.immunity = Math.max(0, this.immunity - dt);
     for (const bot of this.bots) this.stepBot(bot, player, dt);
   }
@@ -310,8 +315,11 @@ export class Mission {
     this.beams = [];
   }
   frame(time: number, dt: number) {
-    this.bots.forEach((b, i) => b.art.animate(time + 1.4 * i, b.stun > 0));
-    this.beacons.forEach((b) => b.art.animate(time, b.on));
+    this.cooldown = Math.max(0, this.cooldown - dt);
+    if (this.objectives.visible) {
+      this.bots.forEach((b, i) => b.art.animate(time + 1.4 * i, b.stun > 0));
+      this.beacons.forEach((b) => b.art.animate(time, b.on));
+    }
     for (let i = this.beams.length - 1; i >= 0; i--) {
       const b = this.beams[i];
       b.life -= dt;

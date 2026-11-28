@@ -43,6 +43,8 @@ const controls = [
   ['Mirar', 'Segurar o botão direito', 'Segurar L2'],
   ['Disparar', 'Clicar ou segurar o esquerdo', 'R2'],
   ['Mira / disparo pelo teclado', 'Q / F', '—'],
+  ['Equipar pulso / emissor de recorte', '1 / 2', 'Direcional ← / →'],
+  ['Recortar para drone / personagem', 'Toque / segure e solte M1 ou F', 'Toque / segure e solte R2'],
   ['Recentrar câmera', 'C', 'R3'],
   ['Pausar', 'Esc', 'Options'],
 ];
@@ -353,7 +355,20 @@ function App() {
               </button>
             </div>
           </div>
-          {v.mode === 'game' && !v.flying && (
+          {!v.flying && (
+            <div className="hud-tool">
+              <span className="micro">
+                {v.tool === 'cutter' ? 'Emissor de recorte' : v.tool === 'pulse' ? 'Emissor de pulso' : 'Equipamento'}
+              </span>
+              {v.tool === 'cutter' ? (
+                <>
+                  <strong>{v.largeCut ? 'Personagem · Ø 2,30 m' : 'Drone · Ø 1,20 m'}</strong>
+                  <span>{v.mode === 'game' ? 'Cargas grandes · ' + v.largeCharges + ' / 2' : 'Cargas livres'}</span>
+                </>
+              ) : <strong>{v.pad ? '→' : '2'} · Equipar recorte</strong>}
+            </div>
+          )}
+          {v.tool && !v.flying && (
             <div className={'crosshair ' + (v.aim ? 'aim ' : '') + (v.target ? 'target' : '')}>
               <i />
               <i />
@@ -371,7 +386,12 @@ function App() {
               <kbd>{v.flying ? (v.pad ? 'L3' : 'SHIFT') : v.pad ? '□' : 'E'}</kbd>{' '}
               {v.flying ? 'Acelerar' : 'Impulso'}
             </span>
-            {v.mode === 'game' && !v.flying && (
+            {!v.flying && v.tool === 'cutter' ? (
+              <>
+                <span><kbd>{v.pad ? 'R2' : 'M1 / F'}</kbd> Toque para drone · segure e solte para personagem</span>
+                <span><kbd>{v.pad ? '←' : '1'}</kbd> Pulso</span>
+              </>
+            ) : v.tool === 'pulse' && !v.flying && (
               <span>
                 <kbd>{v.pad ? 'L2 / R2' : 'M2 / M1'}</kbd> Mirar / disparar
               </span>
