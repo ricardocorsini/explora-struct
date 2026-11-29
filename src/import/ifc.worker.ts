@@ -18,6 +18,7 @@ import wasmUrl from 'web-ifc/web-ifc.wasm?url';
 import { Matrix3, Matrix4, Vector3 } from 'three';
 import { MAX_TRIANGLES, type LengthUnit } from './units';
 import type { IfcBatch, IfcMessage } from './ifc-data';
+import { modelFingerprint } from './fingerprint';
 
 const worker = self as unknown as DedicatedWorkerGlobalScope;
 const post = (message: IfcMessage, transfers: Transferable[] = []) =>
@@ -240,6 +241,7 @@ worker.onmessage = async ({ data }: { data: File }) => {
       throw Error(
         'O arquivo não é um IFC-SPF válido. Se estiver compactado, extraia o .ifc antes de abrir.',
       );
+    const modelId = await modelFingerprint(buffer);
     await api.Init(() => new URL(wasmUrl, worker.location.href).href, true);
     api.SetLogLevel(LogLevel.LOG_LEVEL_ERROR);
     model = api.OpenModel(new Uint8Array(buffer), {
@@ -261,7 +263,7 @@ worker.onmessage = async ({ data }: { data: File }) => {
     const transfers = batches.flatMap(
       (b) => [b.positions.buffer, b.normals.buffer, b.indices.buffer] as ArrayBuffer[],
     );
-    post({ type: 'ready', batches, schema, unit }, transfers);
+    post({ type: 'ready', batches, schema, unit, modelId }, transfers);
   } catch (err) {
     post({
       type: 'error',

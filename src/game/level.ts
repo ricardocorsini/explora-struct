@@ -4,7 +4,7 @@ import type { CutSize } from './types';
 import { makeCut, type CutTarget } from './cutter';
 import { structuralMesh, watchStructure, type StructuralDamage } from './damage';
 import R from '@dimforge/rapier3d-compat';
-import { init, NavMesh, NavMeshQuery, Raw } from 'recast-navigation';
+import { getRandomSeed, init, NavMesh, NavMeshQuery, Raw, setRandomSeed } from 'recast-navigation';
 import { generateSoloNavMesh } from 'recast-navigation/generators';
 import { releaseObject, sign } from './art';
 import { concreteTexture } from './scenery';
@@ -206,12 +206,19 @@ function generatedLayout(
   if (!query) return out;
   const radius = Math.min(45, Math.max(4, box.getSize(new T.Vector3()).length() * 0.45));
   const pts: T.Vector3[] = [];
-  for (let i = 0; i < 65; i++) {
-    const hit = query.findRandomPointAroundCircle(spawn, radius);
-    if (!hit.success) continue;
-    const p = safeFloor(world, new T.Vector3().copy(hit.randomPoint), terrain);
-    if (!p || p.distanceTo(spawn) < 1.8 || !route(query, spawn, p).length) continue;
-    pts.push(p);
+  const priorSeed = getRandomSeed();
+  // A mesma estrutura e o mesmo ponto de partida precisam gerar a mesma prova.
+  setRandomSeed(42);
+  try {
+    for (let i = 0; i < 65; i++) {
+      const hit = query.findRandomPointAroundCircle(spawn, radius);
+      if (!hit.success) continue;
+      const p = safeFloor(world, new T.Vector3().copy(hit.randomPoint), terrain);
+      if (!p || p.distanceTo(spawn) < 1.8 || !route(query, spawn, p).length) continue;
+      pts.push(p);
+    }
+  } finally {
+    setRandomSeed(priorSeed);
   }
   // Separação espacial evita empilhar objetivos ou robôs em patamares pequenos.
   pts.sort((a, b) => b.distanceToSquared(spawn) - a.distanceToSquared(spawn));

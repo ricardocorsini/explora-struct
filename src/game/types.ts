@@ -1,5 +1,6 @@
 import type { PilotId } from './pilots';
 import type { Attempt } from './attempts';
+import type { RecordResult } from './records';
 import type { ImportInfo } from '../import/units';
 export type Phase =
   'pilots' | 'import' | 'loading' | 'menu' | 'playing' | 'paused' | 'won' | 'lost' | 'placing' | 'fatal';
@@ -24,7 +25,10 @@ export interface View {
   removedVolume: number;
   lastAttempt: Attempt | null;
   hearts: number;
-  seconds: number;
+  time: number;
+  splits: readonly number[];
+  record: readonly number[] | null;
+  recordResult: RecordResult | null;
   aim: boolean;
   target: boolean;
   droneEquipped: boolean;
@@ -58,7 +62,10 @@ export const initialView: View = {
   removedVolume: 0,
   lastAttempt: null,
   hearts: 3,
-  seconds: 0,
+  time: 0,
+  splits: [],
+  record: null,
+  recordResult: null,
   aim: false,
   target: false,
   droneEquipped: true,
@@ -74,11 +81,3 @@ export const initialView: View = {
   pad: false,
   locked: false,
 };
-export const fmtTime = (s: number) =>
-  Math.floor(s / 60)
-    .toString()
-    .padStart(2, '0') +
-  ':' +
-  Math.floor(s % 60)
-    .toString()
-    .padStart(2, '0');

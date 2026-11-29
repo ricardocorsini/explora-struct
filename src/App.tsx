@@ -21,7 +21,9 @@ import {
   Power,
   Radio,
   RotateCcw,
+  Timer,
   TriangleAlert,
+  Trophy,
   UserRound,
   Volume2,
   VolumeX,
@@ -31,8 +33,9 @@ import { PilotSelector } from './PilotSelector';
 import { pilots } from './game/pilots';
 import { Game } from './game/game';
 import { damageLimit } from './game/attempts';
+import { formatTime } from './game/records';
 import { ImportDialog } from './ImportDialog';
-import { fmtTime, initialView, type View } from './game/types';
+import { initialView, type View } from './game/types';
 import './style.css';
 
 const controls = [
@@ -65,6 +68,59 @@ const percentFormat = new Intl.NumberFormat('pt-BR', {
   style: 'percent',
   minimumFractionDigits: 2,
 });
+const splitFormat = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+function Pace({ delta }: { delta: number }) {
+  const pace = delta < 0 ? 'ahead' : delta > 0 ? 'behind' : 'even';
+  const text = delta === 0 ? 'Mesmo tempo'
+    : splitFormat.format(Math.abs(delta) / 100) + (delta < 0 ? ' s à frente' : ' s atrás');
+  return <span className="split-pace" data-pace={pace}>{text}</span>;
+}
+function ChallengeClock({ time, splits, record, total }: Pick<View, 'time' | 'splits' | 'record' | 'total'>) {
+  const split = splits.at(-1), reference = record?.[splits.length - 1], best = record?.at(-1);
+  return (
+    <div className="challenge-clock">
+      <div className="clock-reading">
+        <Timer size={16} aria-hidden="true" />
+        <b role="timer" aria-label="Tempo do Desafio">{formatTime(time, splits.length === total ? 2 : 1)}</b>
+      </div>
+      <div className="clock-split" role="status" aria-atomic="true">
+        {split === undefined ? (best !== undefined && <>Recorde {formatTime(best)}</>)
+          : reference === undefined ? <>Parcial {formatTime(split)}</>
+          : <Pace delta={split - reference} />}
+      </div>
+    </div>
+  );
+}
+function ChallengeResult({ time, splits, record, recordResult }: Pick<View, 'time' | 'splits' | 'record' | 'recordResult'>) {
+  return (
+    <div className="challenge-result">
+      <div className="result-clock">
+        <div>
+          <div className="micro">Tempo final</div>
+          <strong>{formatTime(time)}</strong>
+        </div>
+        {recordResult && (
+          <div className="result-record" data-improved={recordResult.improved}>
+            <Trophy size={16} aria-hidden="true" />
+            {recordResult.improved ? 'Novo recorde' : 'Recorde ' + formatTime(recordResult.bestTime)}
+          </div>
+        )}
+      </div>
+      <ol className="result-splits" aria-label="Tempos acumulados por ativação">
+        {splits.map((split, index) => (
+          <li key={index}>
+            <span>{index + 1}ª ativação</span>
+            <b>{formatTime(split)}</b>
+            {record && <Pace delta={split - record[index]} />}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
 function formatDamage(value: number | null) {
   if (value === null) return 'Sem material estrutural';
   const label = percentFormat.format(value / 100);
@@ -132,6 +188,7 @@ function App() {
     lost = v.phase === 'lost',
     won = v.phase === 'won',
     isOverlay = v.phase === 'paused' || won || lost;
+  const bestTime = v.record?.at(-1);
   let airHint = '';
   if (isPlay && v.airAlert === 'warning') {
     airHint = 'Rasante! Esquive para o lado.';
@@ -279,6 +336,9 @@ function App() {
               <div className="model-text">
                 <div className="micro">{v.original ? 'Vão Livre · cenário' : 'Cenário atual'}</div>
                 <strong title={v.model}>{v.model}</strong>
+                {v.mode === 'game' && bestTime !== undefined && (
+                  <small className="model-record"><Trophy size={12} aria-hidden="true" /> Recorde {formatTime(bestTime)}</small>
+                )}
                 {v.lastAttempt && (
                   <small className="last-attempt">
                     Última tentativa · {v.lastAttempt.model} ·{' '}
@@ -360,24 +420,27 @@ function App() {
                 </span>
               </div>
             )}
-            <div className="hud-mission">
-              <span className="damage-reading">
-                Dano <b>{formatDamage(v.damagePercent)}</b>
-              </span>
-              {v.mode === 'game' && (
-                <>
-                  <Radio />
-                  <span>
-                    Relés{' '}
-                    <b>
-                      {v.complete} / {v.total}
-                    </b>
-                  </span>
-                </>
-              )}
-              <button aria-label="Pausar" onClick={() => game.current?.pause()}>
-                <Pause size={17} />
-              </button>
+            <div className="hud-objectives">
+              <div className="hud-mission">
+                <span className="damage-reading">
+                  Dano <b>{formatDamage(v.damagePercent)}</b>
+                </span>
+                {v.mode === 'game' && (
+                  <>
+                    <Radio />
+                    <span>
+                      Relés{' '}
+                      <b>
+                        {v.complete} / {v.total}
+                      </b>
+                    </span>
+                  </>
+                )}
+                <button aria-label="Pausar" onClick={() => game.current?.pause()}>
+                  <Pause size={17} />
+                </button>
+              </div>
+              {v.mode === 'game' && <ChallengeClock time={v.time} splits={v.splits} record={v.record} total={v.total} />}
             </div>
           </div>
           {!v.flying && !v.ledge && (
@@ -490,12 +553,10 @@ function App() {
                 {lost ? (
                   <p>
                     O dano ultrapassou o limite de {damageLimit}%. Tempo de jogo{' '}
-                    <b>{fmtTime(v.seconds)}</b>.
+                    <b>{formatTime(v.time)}</b>.
                   </p>
                 ) : (
-                  <p>
-                    Você reativou todos os {v.total} relés em <b>{fmtTime(v.seconds)}</b>.
-                  </p>
+                  <ChallengeResult time={v.time} splits={v.splits} record={v.record} recordResult={v.recordResult} />
                 )}
                 <button
                   data-pad
@@ -514,7 +575,7 @@ function App() {
                   {v.mode === 'game'
                     ? 'Relés ativados · ' + v.complete + ' / ' + v.total
                     : 'Exploração livre'}{' '}
-                  <span className="separator">/</span> {fmtTime(v.seconds)}
+                  <span className="separator">/</span> {formatTime(v.time)}
                 </p>
                 <button
                   data-pad

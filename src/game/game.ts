@@ -11,6 +11,7 @@ import { buildLevel, initEngines, FIXED, safeFloor, setLevelSpawn, type Level } 
 import { prepareModel, disposeDecoders, type PreparedModel } from '../import/model';
 import { metresPerUnit, modelFormat, type UnitChoice } from '../import/units';
 import { initialView, type Mode, type View } from './types';
+import { AttemptClock, ChallengeRecords, courseKey } from './records';
 import { PilotStudio } from './pilot-studio';
 import { readPilot, type PilotId } from './pilots';
 import { releaseObject } from './art';
@@ -27,6 +28,7 @@ export class Game {
   private chest = new T.Vector3();
   private level?: Level;
   private sourceFile?: File;
+  private modelId?: string;
   private metresPerSourceUnit = 1;
   private player?: Player;
   private mission?: Mission;
@@ -39,6 +41,9 @@ export class Game {
   private raf = 0;
   private prior = 0;
   private elapsed = 0;
+  private runClock = new AttemptClock();
+  private records = new ChallengeRecords();
+  private recordCourse: string | null = null;
   private attemptActive = false;
   private nextDamageCheck = 0;
   private onPageHide = (event: PageTransitionEvent) => {
@@ -59,9 +64,15 @@ export class Game {
   private finishAttempt(fallback: 'concluída' | 'interrompida' | null) {
     if (!this.attemptActive || !this.level) return;
     const damage = this.sampleDamage();
-    const outcome = resolveOutcome(damage.damagePercent, fallback);
+    const completed = this.view.mode === 'game' && this.mission?.complete;
+    // Sair durante o efeito do último relé também encerra a missão como concluída.
+    const outcome = resolveOutcome(
+      damage.damagePercent,
+      completed && fallback === 'interrompida' ? 'concluída' : fallback,
+    );
     if (!outcome) return;
     this.attemptActive = false;
+    this.runClock.stop();
     const row: Attempt = {
       model: this.view.model,
       mode: this.view.mode,
@@ -70,7 +81,10 @@ export class Game {
       ...damage,
     };
     saveAttempt(row);
-    this.patch({ lastAttempt: row });
+    const recordResult = outcome === 'concluída' && this.recordCourse
+      ? this.records.save(this.recordCourse, this.view.splits, this.view.total)
+      : null;
+    this.patch({ lastAttempt: row, recordResult });
     return row;
   }
   private debt = 0;
@@ -267,6 +281,7 @@ export class Game {
     this.releaseLevel();
     this.level = candidate;
     this.sourceFile = source.sourceFile;
+    this.modelId = source.modelId;
     this.metresPerSourceUnit = factor;
     this.player = player;
     this.mission = mission;
@@ -284,7 +299,10 @@ export class Game {
       mode: mission.beacons.length ? this.view.mode : 'tour',
       complete: 0,
       hearts: 3,
-      seconds: 0,
+      time: 0,
+      splits: [],
+      record: this.courseRecord(),
+      recordResult: null,
       aim: false,
       target: false,
       flying: false,
@@ -294,6 +312,15 @@ export class Game {
     });
     this.preview();
     if (play) this.startAttempt();
+  }
+  private courseRecord() {
+    const layout = this.level?.layout;
+    if (!this.modelId || !layout?.relays.length) {
+      this.recordCourse = null;
+      return null;
+    }
+    this.recordCourse = courseKey(this.modelId, this.metresPerSourceUnit, layout);
+    return this.records.read(this.recordCourse, layout.relays.length);
   }
   private releaseLevel() {
     if (!this.level) return;
@@ -423,7 +450,18 @@ export class Game {
     this.player.reset(true);
     this.mission.showObjectives(this.view.mode === 'game');
     this.elapsed = this.winAt = this.debt = 0;
-    this.patch({ hearts: 3, complete: 0, seconds: 0, flying: false, hint: '', error: '' });
+    this.runClock.reset();
+    this.patch({
+      hearts: 3,
+      complete: 0,
+      time: 0,
+      splits: [],
+      record: this.courseRecord(),
+      recordResult: null,
+      flying: false,
+      hint: '',
+      error: '',
+    });
     this.enter();
     this.audio.play('start');
     if (this.view.mode === 'game') this.hint('Mire e dispare nos relés âmbar.');
@@ -450,11 +488,13 @@ export class Game {
       this.player.look(this.input, 1);
       this.player.frame(this.camera, 1, 1, 0);
     }
+    if (!this.mission?.complete) this.runClock.resume();
   }
   pause() {
     if (this.view.phase !== 'playing') return;
-    if (this.checkResult(false)) return;
-    this.patch({ phase: 'paused', aim: false, target: false });
+    this.runClock.stop();
+    if (this.checkResult(this.view.mode === 'game' && !!this.mission?.complete)) return;
+    this.patch({ phase: 'paused', time: this.runClock.time(), aim: false, target: false });
     this.releaseControls();
   }
   private releaseControls() {
@@ -470,7 +510,7 @@ export class Game {
     const won = result.outcome === 'concluída';
     this.patch({
       phase: won ? 'won' : 'lost',
-      seconds: Math.floor(this.elapsed),
+      time: this.runClock.time(),
       hint: '',
       aim: false,
       target: false,
@@ -487,7 +527,15 @@ export class Game {
     this.input.clear();
     this.player?.scout.recall();
     this.audio.thruster(false);
-    this.patch({ phase: 'menu', flying: false, aim: false, target: false, hint: '', error: '' });
+    this.patch({
+      phase: 'menu',
+      record: this.courseRecord(),
+      flying: false,
+      aim: false,
+      target: false,
+      hint: '',
+      error: '',
+    });
     if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
     this.orbit = 0.72;
     this.elevation = 0.37;
@@ -777,12 +825,17 @@ export class Game {
           ? this.aimCutter(level, player, now)
           : mission.aim(this.camera, player, this.input.fire);
       }
+      const objectivesMet = game && mission.complete;
+      const relayActivated = game && mission.count > this.view.complete;
+      if (objectivesMet && relayActivated) this.runClock.stop(now);
+      const time = this.runClock.time(now);
       mission.frame(this.elapsed, dt);
       const airPhase = game && !mission.complete ? mission.flyer?.phase : null;
       this.patch({
         hearts: mission.hearts,
         complete: mission.count,
-        seconds: Math.floor(this.elapsed),
+        time: objectivesMet ? time : Math.floor(time / 10) * 10,
+        splits: relayActivated ? [...this.view.splits, time] : this.view.splits,
         airAlert: airPhase === 'warning' || airPhase === 'turn' ? airPhase : null,
         ledge: player.ledgeState,
         aim: !drone.active && player.aiming,
@@ -790,7 +843,6 @@ export class Game {
         flightState: drone.thrusting ? 'thrust' : drone.grounded ? 'landed' : 'coast',
         target,
       });
-      const objectivesMet = game && mission.complete;
       const lastRelayActivated = objectivesMet && this.winAt === 0;
       if (objectivesMet) this.winAt += dt;
       const victory = objectivesMet && this.winAt > 0.46;

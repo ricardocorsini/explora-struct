@@ -490,6 +490,7 @@ button svg {
 .hud-top {
   top: 4%;
   gap: 15px;
+  align-items: flex-start;
 }
 .hud-player,
 .hud-mission,
@@ -563,6 +564,104 @@ button svg {
   height: 28px;
   border: 0;
   background: #dde9dd16;
+}
+.hud-objectives {
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+}
+.challenge-clock {
+  min-width: 132px;
+  padding: 5px 10px;
+  background: #112a2ce6;
+  border: 1px solid #d5e6df45;
+  border-radius: 6px;
+  text-align: right;
+}
+.clock-reading, .model-record {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.clock-reading {
+  justify-content: flex-end;
+  color: #ffe0a4;
+}
+.clock-reading b, .result-clock strong {
+  font: 700 24px/1.1 'Barlow Condensed', sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.clock-split {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.clock-split:empty {
+  display: none;
+}
+.model-record {
+  color: #ffe0a4;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.split-pace {
+  white-space: nowrap;
+}
+.split-pace[data-pace='ahead'], .result-record[data-improved='true'] {
+  color: #91eedd;
+}
+.split-pace[data-pace='behind'] {
+  color: #ffc294;
+}
+.pause-card {
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+}
+.challenge-result {
+  margin-bottom: 15px;
+}
+.result-clock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 0 11px;
+  border-top: 1px solid #d5e6df45;
+}
+.result-clock strong {
+  font-size: 32px;
+}
+.result-record {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #ffe0a4;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.result-splits {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 29dvh;
+  overflow-y: auto;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.result-splits li {
+  display: grid;
+  grid-template-columns: 1fr auto minmax(0, auto);
+  align-items: baseline;
+  gap: 9px;
+  padding: 5px 0;
+  border-top: 1px solid #dae6d91c;
+  color: var(--muted);
+}
+.result-splits b {
+  color: var(--ivory);
 }
 .hud-foot {
   bottom: 3.6%;

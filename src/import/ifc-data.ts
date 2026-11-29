@@ -11,4 +11,4 @@ export interface IfcBatch {
 export type IfcMessage =
   | { type: 'progress'; text: string }
   | { type: 'error'; message: string }
-  | { type: 'ready'; batches: IfcBatch[]; schema: string; unit: LengthUnit | null };
+  | { type: 'ready'; batches: IfcBatch[]; schema: string; unit: LengthUnit | null; modelId: string };

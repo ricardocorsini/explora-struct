@@ -5,6 +5,7 @@ import * as T from 'three';
 import { releaseObject } from '../game/art';
 import { MAX_BYTES, modelFormat, type ImportInfo } from './units';
 import type { IfcMessage } from './ifc-data';
+import { modelFingerprint } from './fingerprint';
 
 const draco = new DRACOLoader()
   .setDecoderPath(import.meta.env.BASE_URL + 'decoders/draco/')
@@ -44,6 +45,7 @@ function checkGlb(bytes: ArrayBuffer) {
 }
 export interface PreparedModel {
   sourceFile?: File;
+  modelId: string;
   content: T.Group;
   bounds: T.Box3;
   info: ImportInfo;
@@ -91,11 +93,12 @@ export async function prepareModel(
     format = modelFormat(filename);
   if (file && file.size > MAX_BYTES)
     throw Error('O limite por arquivo é de 64 MiB. Exporte uma parte menor da estrutura.');
-  let content: T.Group | undefined;
+  let content: T.Group | undefined, modelId: string;
   const info: ImportInfo = { filename, format, declared: null, dimensions: null, choice: null };
   try {
     if (format === 'IFC' && file) {
       const data = await readIfc(file, signal, progress);
+      modelId = data.modelId;
       info.schema = data.schema;
       info.declared = data.unit;
       info.choice = data.unit ? 'file' : null;
@@ -130,6 +133,8 @@ export async function prepareModel(
       }
       signal.throwIfAborted();
       checkGlb(bytes);
+      modelId = await modelFingerprint(bytes);
+      signal.throwIfAborted();
       content = (await loader.parseAsync(bytes, '')).scene;
       info.declared = { label: 'm', metres: 1 };
       info.choice = 'm';
@@ -141,7 +146,7 @@ export async function prepareModel(
     if (bounds.isEmpty() || !Number.isFinite(size.length()))
       throw Error('O arquivo não tem uma geometria 3D com dimensões válidas.');
     info.dimensions = [size.x, size.z, size.y];
-    return { content, bounds, info, original: !file, sourceFile: file };
+    return { content, bounds, info, original: !file, sourceFile: file, modelId };
   } catch (err) {
     if (content) releaseObject(content);
     throw err;
