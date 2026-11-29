@@ -430,10 +430,7 @@ test('num cenário importado a ronda aérea exige espaço para toda a envergadur
 
 test('o rasante freia antes de um obstáculo depois da esquiva e refaz o caminho até a ronda', (t) => {
   const wallZ = 2.55;
-  const { flyer, mission, step, until } = swoopArena(t, [
-    ground,
-    [0, 1.6, wallZ, 14, 3.2, 0.15],
-  ]);
+  const { flyer, mission, step, until } = swoopArena(t, [ground, [0, 1.6, wallZ, 14, 3.2, 0.15]]);
   until('warning');
   for (let i = 0; i < 13; i++) step({ moveX: 1, dash: i === 0 });
   until('turn');
@@ -445,4 +442,54 @@ test('o rasante freia antes de um obstáculo depois da esquiva e refaz o caminho
   assert.ok(Math.abs(flyer.art.root.rotation.y - atTurn) > 0.8);
   until('patrol');
   assert.ok(Math.abs(flyer.art.root.position.z - airRoute[0].z) < 0.01);
+});
+
+test('os dois personagens chegam à mesma borda com as mãos, o emissor e o drone no mesmo lugar', (t) => {
+  const runs = ['explorer', 'inspector'].map((id) => {
+    const fixture = approach(t);
+    const { player } = fixture;
+    player.actor.setPilot(id);
+    return fixture;
+  });
+  function compare() {
+    const [a, b] = runs.map((r) => r.player);
+    assert.equal(a.ledgeState, b.ledgeState);
+    assert.ok(a.feet.distanceTo(b.feet) < 0.001);
+    for (const attachment of ['muzzle', 'dock']) {
+      const at = (p) => p.actor[attachment].getWorldPosition(new T.Vector3());
+      assert.ok(at(a).distanceTo(at(b)) < 0.001);
+    }
+  }
+  assert.notEqual(runs[0].player.actor.root.name, runs[1].player.actor.root.name);
+  for (const { frame } of runs) for (let n = 0; n < 20; n++) frame({ moveZ: 1 });
+  assert.equal(runs[0].player.ledgeState, 'hanging');
+  compare();
+  for (const { frame } of runs) {
+    frame({ jump: true, jumpHeld: true });
+    for (let n = 0; n < 9; n++) frame();
+  }
+  assert.equal(runs[0].player.ledgeState, 'climbing');
+  compare();
+  for (const { player, frame, cues } of runs) {
+    for (let n = 0; n < 40; n++) frame();
+    assert.ok(player.grounded);
+    frame({ aim: true, fire: true });
+    assert.ok(cues.some(([cue]) => cue === 'pulse'));
+    assert.ok(player.scout.launch());
+    player.scout.recall();
+    assert.equal(player.actor.scout.root.parent, player.actor.dock);
+  }
+  compare();
+});
+
+test('os acabamentos acompanham a transparência da câmera após trocar de personagem', (t) => {
+  const { player } = arena(t);
+  for (const id of ['inspector', 'explorer', 'inspector']) {
+    player.actor.setPilot(id);
+    player.actor.setOpacity(0.42);
+    player.actor.root.traverseVisible((node) => {
+      if (node.isMesh && node.material.alphaHash) assert.equal(node.material.opacity, 0.42);
+    });
+    player.actor.setOpacity(1);
+  }
 });

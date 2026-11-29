@@ -1,11 +1,14 @@
+import type { PilotId } from './pilots';
 import type { Attempt } from './attempts';
 import type { ImportInfo } from '../import/units';
 export type Phase =
-  'import' | 'loading' | 'menu' | 'playing' | 'paused' | 'won' | 'lost' | 'placing' | 'fatal';
+  'pilots' | 'import' | 'loading' | 'menu' | 'playing' | 'paused' | 'won' | 'lost' | 'placing' | 'fatal';
 export type Mode = 'game' | 'tour';
 export type CutSize = 'drone' | 'pilot';
 export type Tool = 'pulse' | 'cutter';
 export interface View {
+  pilot: PilotId;
+  previewPilot: PilotId;
   tool: Tool | null;
   largeCharges: number;
   largeCut: boolean;
@@ -39,6 +42,8 @@ export interface View {
 }
 export const initialView: View = {
   phase: 'loading',
+  pilot: 'explorer',
+  previewPilot: 'explorer',
   tool: null,
   largeCharges: 0,
   largeCut: false,

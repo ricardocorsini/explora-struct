@@ -1143,3 +1143,95 @@ kbd {
   .hud-mission { gap: 5px; padding: 5px; font-size: 12px; }
   .hud-mission > svg { display: none; }
 }
+
+.pilot-entry, .pilot-rotate, .pilot-back {
+  min-height: 38px;
+  padding: 7px 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.pilot-entry, .pilot-rotate {
+  border: 1px solid #e2f1e05e;
+  border-radius: 6px;
+  background: #16312fe8;
+  color: #f2f5e7;
+}
+.pilot-entry:hover, .pilot-rotate:hover { background: #284d46; }
+.pilot-room {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: clamp(285px, 38%, 570px) minmax(0, 1fr);
+}
+.pilot-controls {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: clamp(20px, 4vw, 76px);
+  padding-top: max(64px, 6vh);
+  background: linear-gradient(145deg, #122d2e 5%, #0e2124 85%);
+  border-right: 1px solid #667970;
+  overflow: auto;
+}
+.pilot-back {
+  position: absolute;
+  left: clamp(18px, 4vw, 76px);
+  top: clamp(10px, 4vh, 48px);
+  color: #dae6de;
+}
+.pilot-back:hover { color: white; }
+.pilot-choices h2 {
+  font: 700 clamp(36px, 4.3vw, 72px)/1 'Barlow Condensed', sans-serif;
+  margin: 0 0 clamp(18px, 3.6vh, 44px);
+  color: #f7f4e8;
+}
+.pilot-choices [role='group'] { display: grid; gap: 10px; }
+.pilot-option {
+  width: 100%;
+  padding: 13px clamp(8px, 1.1vw, 20px);
+  border-radius: 7px;
+  gap: 12px;
+  justify-content: start;
+  text-align: left;
+  border: 1px solid #496265;
+  background: #203739;
+  color: #f1f2e6;
+}
+.pilot-option[aria-pressed='true'] { border-color: #d2e4ac; background: #314640; }
+.pilot-option:hover { background: #354b48; }
+.pilot-symbol {
+  display: grid; place-items: center; width: 38px; height: 38px; flex-shrink: 0;
+  background: #5b3d2f; color: #ffb987; border-radius: 9px;
+}
+.inspector .pilot-symbol { background: #39482d; color: #d1ec90; }
+.pilot-option-name { display: grid; gap: 3px; }
+.pilot-option-name strong { font: 600 clamp(18px, 1.7vw, 28px)/1 'Barlow Condensed', sans-serif; }
+.pilot-option-name small { color: #c0cec8; font-size: 13px; }
+.pilot-option .pilot-check { margin-left: auto; color: #c7e992; width: 16px; }
+.pilot-confirm { width: 100%; margin-top: clamp(20px, 4vh, 46px); }
+.pilot-stage { position: relative; min-width: 0; touch-action: none; cursor: grab; }
+.pilot-stage:active { cursor: grabbing; }
+.pilot-rotate { position: absolute; right: 5%; bottom: 4%; }
+@media (max-width: 640px) and (orientation: portrait) {
+  .pilot-room { grid-template-columns: 1fr; grid-template-rows: minmax(140px, 1fr) auto; }
+  .pilot-stage { grid-row: 1; }
+  .pilot-controls { padding: 14px 6% 20px; border-right: 0; }
+  .pilot-back { left: auto; right: 6%; top: 8px; }
+  .pilot-choices h2 { font-size: 31px; margin-bottom: 12px; }
+  .pilot-option { padding: 8px 10px; }
+  .pilot-confirm { margin-top: 12px; }
+}
+@media (max-height: 430px) {
+  .pilot-controls { padding: 38px 18px 8px; }
+  .pilot-back { top: 1px; left: 10px; }
+  .pilot-choices h2 { font-size: 30px; margin-bottom: 8px; }
+  .pilot-choices [role='group'] { gap: 5px; }
+  .pilot-option { padding: 6px 9px; }
+  .pilot-confirm { margin-top: 9px; }
+}
+
+@media (max-width: 390px) {
+  .mast .top-actions { gap: 6px; }
+  .pilot-entry { gap: 6px; padding: 5px 8px; }
+}

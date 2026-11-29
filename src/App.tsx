@@ -22,10 +22,13 @@ import {
   Radio,
   RotateCcw,
   TriangleAlert,
+  UserRound,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
+import { PilotSelector } from './PilotSelector';
+import { pilots } from './game/pilots';
 import { Game } from './game/game';
 import { damageLimit } from './game/attempts';
 import { ImportDialog } from './ImportDialog';
@@ -85,7 +88,8 @@ function App() {
   const canvasHost = useRef<HTMLDivElement>(null),
     marker = useRef<HTMLDivElement>(null),
     fileInput = useRef<HTMLInputElement>(null),
-    game = useRef<Game | null>(null);
+    game = useRef<Game | null>(null),
+    previousPhase = useRef<View['phase']>(initialView.phase);
   const [v, setView] = useState<View>(initialView),
     [help, setHelp] = useState(false),
     [tab, setTab] = useState<'keys' | 'pad'>('keys');
@@ -110,9 +114,11 @@ function App() {
     };
   }, []);
   useEffect(() => {
+    const fromPilots = previousPhase.current === 'pilots' && v.phase === 'menu';
+    previousPhase.current = v.phase;
     if (v.phase === 'playing' || v.phase === 'loading') return;
     const id = requestAnimationFrame(() =>
-      document.querySelector<HTMLButtonElement>('[data-default]')?.focus({ preventScroll: true }),
+      document.querySelector<HTMLButtonElement>(fromPilots ? '.pilot-entry' : '[data-default]')?.focus({ preventScroll: true }),
     );
     return () => cancelAnimationFrame(id);
   }, [v.phase, help, !!v.importInfo?.dimensions]);
@@ -178,6 +184,10 @@ function App() {
           <div className="mast" inert={help}>
             <Brand />
             <div className="top-actions">
+              <button className="pilot-entry" data-pad onClick={() => game.current?.openPilots()}
+                aria-label={'Escolher personagem. ' + pilots[v.pilot].name + ' em uso.'}>
+                <UserRound /><span>Personagem</span><ChevronRight size={14} />
+              </button>
               <span className="device">
                 {v.pad ? <Gamepad2 /> : <Keyboard />}
                 {v.pad ? 'Controle conectado' : 'Teclado e mouse'}
@@ -299,6 +309,9 @@ function App() {
             </div>
           </footer>
         </>
+      )}
+      {v.phase === 'pilots' && game.current && (
+        <PilotSelector game={game.current} selected={v.previewPilot} />
       )}
       {isPlay && (
         <>

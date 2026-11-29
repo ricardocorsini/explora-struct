@@ -1,6 +1,8 @@
 import * as T from 'three';
 import type { AirPhase } from './air-sentinel';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { ballGeo, boxGeo, pivot, rounded, shape, sharedGeometries, triGeo } from './model-parts';
+import { dressPilots } from './pilot-costumes';
+import { pilots, type PilotId } from './pilots';
 
 const palette = {
   suit: 0xe97732,
@@ -25,50 +27,6 @@ const material = (color: number, glow = 0) =>
 const m = Object.fromEntries(
   Object.entries(palette).map(([k, v]) => [k, material(v, k === 'light' ? 0.68 : 0)]),
 );
-const boxGeo = new T.BoxGeometry(1, 1, 1);
-const ballGeo = new T.SphereGeometry(1, 18, 12);
-const roundedCache = new Map<string, T.BufferGeometry>();
-const triGeo = new T.CylinderGeometry(1, 1, 1, 12);
-function shape(
-  parent: T.Object3D,
-  geo: T.BufferGeometry,
-  mat: T.Material,
-  x: number,
-  y: number,
-  z: number,
-  w: number,
-  h: number,
-  d: number,
-) {
-  const mesh = new T.Mesh(geo, mat);
-  mesh.position.set(x, y, z);
-  mesh.scale.set(w, h, d);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  parent.add(mesh);
-  return mesh;
-}
-function rounded(
-  parent: T.Object3D,
-  mat: T.Material,
-  x: number,
-  y: number,
-  z: number,
-  w: number,
-  h: number,
-  d: number,
-  r = 0.055,
-) {
-  const key = [w, h, d, r].join('/');
-  if (!roundedCache.has(key)) roundedCache.set(key, new RoundedBoxGeometry(w, h, d, 2, r));
-  return shape(parent, roundedCache.get(key)!, mat, x, y, z, 1, 1, 1);
-}
-function pivot(parent: T.Object3D, x: number, y: number, z: number) {
-  const g = new T.Group();
-  g.position.set(x, y, z);
-  parent.add(g);
-  return g;
-}
 function scoutModel(paint: Record<string, T.MeshStandardMaterial>) {
   const root = new T.Group();
   root.name = 'Drone de exploração';
@@ -153,7 +111,6 @@ export function avatar() {
       return [key, finish] as const;
     }),
   );
-  const finishes = Object.values(paint);
   const root = new T.Group(),
     hips = pivot(root, 0, 0.74, 0),
     body = pivot(root, 0, 0.74, 0);
@@ -163,38 +120,59 @@ export function avatar() {
   const scout = scoutModel(paint);
   rounded(body, paint.suit, 0, 0.26, 0, 0.53, 0.58, 0.36, 0.12);
   rounded(body, paint.joint, 0, 0.03, 0, 0.48, 0.16, 0.34);
-  rounded(body, paint.ivory, 0, 0.43, 0.16, 0.45, 0.09, 0.08);
+  const sleeve = paint.suit.clone();
+  sleeve.alphaHash = true;
   rounded(body, paint.dark, 0, 0.29, -0.21, 0.41, 0.45, 0.19);
   rounded(body, paint.ivory, 0, 0.29, -0.28, 0.34, 0.28, 0.1);
   rounded(body, paint.light, 0, 0.35, -0.34, 0.2, 0.045, 0.027, 0.012);
   for (const x of [-0.18, 0.18])
     rounded(body, paint.stripe, x, 0.27, 0.16, 0.05, 0.34, 0.07, 0.014);
   const head = pivot(body, 0, 0.73, 0);
-  rounded(head, paint.ivory, 0, 0, 0, 0.54, 0.45, 0.45, 0.145);
-  rounded(head, paint.visor, 0, -0.015, 0.172, 0.49, 0.25, 0.15, 0.085);
-  rounded(head, paint.light, 0.12, 0.035, 0.243, 0.11, 0.024, 0.012, 0.004);
-  rounded(head, paint.suit, 0, 0.19, -0.015, 0.48, 0.1, 0.44, 0.04);
-  rounded(head, paint.stripe, 0, 0.211, -0.014, 0.12, 0.071, 0.44, 0.025);
-  for (const side of [-1, 1]) {
-    shape(head, ballGeo, paint.joint, side * 0.255, -0.017, -0.015, 0.062, 0.095, 0.09);
-    rounded(head, paint.signal, side * 0.3, -0.017, 0, 0.032, 0.094, 0.1, 0.015);
+  const wardrobe = dressPilots(head, body, paint);
+  const finishes = [...Object.values(paint), ...wardrobe.finishes, sleeve];
+  const inspectorPalette: Record<string, number> = {
+    suit: 0x87b740,
+    stripe: 0xe8edbd,
+    ivory: 0xe0e4db,
+    dark: 0x243a43,
+    joint: 0x3a515a,
+  };
+  function setPilot(id: PilotId) {
+    root.name = pilots[id].name;
+    sleeve.color.set(id === 'inspector' ? 0x3b555a : m.suit.color);
+    wardrobe.explorer.visible = id === 'explorer';
+    wardrobe.inspector.visible = id === 'inspector';
+    wardrobe.explorerVest.visible = id === 'explorer';
+    wardrobe.inspectorVest.visible = id === 'inspector';
+    for (const [key, color] of Object.entries(inspectorPalette))
+      paint[key].color.set(id === 'inspector' ? color : m[key].color);
   }
+  setPilot('explorer');
   const legs = [-1, 1].map((s) => {
     const hip = pivot(hips, s * 0.145, -0.035, 0);
     rounded(hip, paint.dark, 0, -0.14, 0, 0.215, 0.3, 0.235, 0.065);
     const knee = pivot(hip, 0, -0.28, 0);
+    shape(knee, ballGeo, paint.joint, 0, -0.007, 0, 0.085, 0.069, 0.082);
     rounded(knee, paint.suit, 0, -0.13, 0, 0.185, 0.28, 0.21);
     rounded(knee, paint.joint, 0, -0.307, 0.055, 0.235, 0.16, 0.34);
     rounded(knee, paint.stripe, 0, -0.25, 0.135, 0.15, 0.04, 0.12, 0.012);
+    rounded(hip, paint.joint, s * 0.094, -0.15, 0.012, 0.034, 0.15, 0.13, 0.014);
+    rounded(knee, paint.dark, 0, -0.365, 0.052, 0.238, 0.052, 0.342, 0.024);
+    rounded(knee, paint.joint, 0, -0.075, 0.104, 0.136, 0.109, 0.047, 0.023);
+    rounded(knee, paint.stripe, 0, -0.054, 0.128, 0.069, 0.014, 0.01, 0.005);
+    rounded(knee, paint.dark, 0, -0.307, 0.188, 0.19, 0.064, 0.072, 0.031);
     return { hip, knee };
   });
   const arms = [-1, 1].map((s) => {
     const shoulder = pivot(body, s * 0.325, 0.435, 0);
-    rounded(shoulder, paint.suit, 0, -0.09, 0, 0.23, 0.25, 0.24, 0.08);
+    rounded(shoulder, sleeve, 0, -0.09, 0, 0.23, 0.25, 0.24, 0.08);
     rounded(shoulder, paint.ivory, 0, -0.04, 0.005, 0.235, 0.09, 0.245, 0.04);
     const elbow = pivot(shoulder, 0, -0.24, 0.015);
+    shape(elbow, ballGeo, paint.joint, 0, 0.014, 0.015, 0.075, 0.064, 0.074);
     rounded(elbow, paint.dark, 0, -0.09, 0.025, 0.155, 0.22, 0.18, 0.05);
     rounded(elbow, paint.ivory, 0, -0.2, 0.055, 0.175, 0.13, 0.2, 0.05);
+    rounded(elbow, paint.stripe, 0, -0.143, 0.028, 0.17, 0.026, 0.17, 0.012);
+    rounded(elbow, paint.ivory, -s * 0.073, -0.184, 0.09, 0.058, 0.079, 0.079, 0.026);
     return { shoulder, elbow };
   });
   // A mão direita carrega um emissor de pulso com bobina luminosa.
@@ -211,6 +189,7 @@ export function avatar() {
     muzzle,
     dock,
     scout,
+    setPilot,
     pointEmitter(target: T.Vector3) {
       tool.lookAt(target);
     },
@@ -420,7 +399,7 @@ export function releaseObject(root: T.Object3D, keepShared = false) {
         materials.add(mat);
     }
   });
-  const sharedGeo = new Set<T.BufferGeometry>([boxGeo, ballGeo, triGeo, ...roundedCache.values()]);
+  const sharedGeo = sharedGeometries();
   for (const g of geos) if (!keepShared || !sharedGeo.has(g)) g.dispose();
   for (const mat of materials) {
     if (keepShared && Object.values(m).includes(mat as T.MeshStandardMaterial)) continue;

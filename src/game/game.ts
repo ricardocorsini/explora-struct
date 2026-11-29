@@ -11,6 +11,8 @@ import { buildLevel, initEngines, FIXED, safeFloor, setLevelSpawn, type Level } 
 import { prepareModel, disposeDecoders, type PreparedModel } from '../import/model';
 import { metresPerUnit, modelFormat, type UnitChoice } from '../import/units';
 import { initialView, type Mode, type View } from './types';
+import { PilotStudio } from './pilot-studio';
+import { readPilot, type PilotId } from './pilots';
 import { releaseObject } from './art';
 
 export class Game {
@@ -28,6 +30,8 @@ export class Game {
   private metresPerSourceUnit = 1;
   private player?: Player;
   private mission?: Mission;
+  private studio?: PilotStudio;
+  pilotPane: HTMLElement | null = null;
   private disposed = false;
   private pending?: PreparedModel;
   private request?: AbortController;
@@ -109,6 +113,7 @@ export class Game {
       lock: (v) => this.patch({ locked: v }),
     });
     try {
+      this.view.pilot = readPilot(localStorage.getItem('vao-livre.piloto'));
       this.audio.enabled = localStorage.getItem('vao-livre.som') !== 'off';
       this.view.droneEquipped = localStorage.getItem('vao-livre.drone') !== 'off';
     } catch {
@@ -250,6 +255,7 @@ export class Game {
     let player: Player | undefined, mission: Mission;
     try {
       player = new Player(candidate, new T.Group(), this.audio);
+      player.actor.setPilot(this.view.pilot);
       player.scout.setEquipped(this.view.droneEquipped);
       mission = new Mission(candidate, this.audio, (s) => this.hint(s));
     } catch (err) {
@@ -301,6 +307,34 @@ export class Game {
   }
   clearError() {
     this.patch({ error: '' });
+  }
+  openPilots() {
+    if (this.view.phase !== 'menu' || !this.player) return;
+    this.input.clear();
+    this.studio = new PilotStudio(this.player.actor);
+    this.marker.hidden = true;
+    this.patch({ phase: 'pilots', previewPilot: this.view.pilot, hint: '' });
+  }
+  previewPilot(id: PilotId) {
+    if (this.view.phase !== 'pilots') return;
+    this.player?.actor.setPilot(id);
+    this.patch({ previewPilot: id });
+  }
+  rotatePilot(angle: number) {
+    this.studio?.rotate(angle);
+  }
+  closePilots(confirm: boolean) {
+    if (this.view.phase !== 'pilots' || !this.player) return;
+    const pilot = confirm ? this.view.previewPilot : this.view.pilot;
+    this.studio?.dispose();
+    this.studio = undefined;
+    this.stage.scene.add(this.player.actor.root);
+    this.player.actor.setPilot(pilot);
+    this.patch({ phase: 'menu', pilot, previewPilot: pilot });
+    this.preview();
+    if (confirm) {
+      try { localStorage.setItem('vao-livre.piloto', pilot); } catch { /* Disponível nesta sessão. */ }
+    }
   }
   setMode(mode: Mode) {
     if (this.view.phase !== 'menu' || (mode === 'game' && !this.view.total)) return;
@@ -666,6 +700,10 @@ export class Game {
       mission = this.mission;
     if (!level || !player || !mission) return;
     const phase = this.view.phase;
+    if (phase === 'pilots') {
+      if (this.pilotPane) this.studio?.render(this.renderer, this.pilotPane, dt, this.clock);
+      return;
+    }
     if (phase === 'playing') {
       const drone = player.scout;
       if (this.input.toggleDrone) {
@@ -764,6 +802,7 @@ export class Game {
     this.discardImport();
     cancelAnimationFrame(this.raf);
     this.input.dispose();
+    this.studio?.dispose();
     this.observer.disconnect();
     this.releaseLevel();
     disposeDecoders();
