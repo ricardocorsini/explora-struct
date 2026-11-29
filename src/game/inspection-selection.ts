@@ -66,6 +66,15 @@ export class InspectionSelection {
 
   get visibility() { return this.filters.state; }
 
+  ifcPiece(expressId: number): InspectionPiece | null {
+    const slices = this.byElement.get(expressId);
+    return slices ? { format: 'IFC', expressId, slices } : null;
+  }
+
+  allows(piece: InspectionPiece) { return this.filters.allows(piece); }
+
+  filterIfc(ids?: ReadonlySet<number>) { this.filters.filterIfc(ids); }
+
   hide(piece: InspectionPiece) {
     this.filters.hide(piece);
     if (this.highlighted && !this.filters.allows(this.highlighted)) this.clear();
@@ -102,11 +111,8 @@ export class InspectionSelection {
         const id = owners && hit.faceIndex != null
           ? ifcFaceOwner(owners, hit.faceIndex, triangleCount(mesh))
           : undefined;
-        const slices = id !== undefined ? this.byElement.get(id) : undefined;
-        if (id !== undefined && slices) {
-          const piece: InspectionPiece = { format: 'IFC', expressId: id, slices };
-          if (this.filters.allows(piece)) return piece;
-        }
+        const piece = id !== undefined ? this.ifcPiece(id) : null;
+        if (piece && this.filters.allows(piece)) return piece;
       } else {
         const source = this.filters.sourceOf(mesh, hit.instanceId);
         const piece: InspectionPiece = {
@@ -122,6 +128,7 @@ export class InspectionSelection {
     this.clear();
     const box = new T.Box3(), local = new T.Box3(), instance = new T.Matrix4();
     if (!this.filters.allows(piece)) return box;
+    this.root.updateWorldMatrix(true, true);
     for (const { mesh, first = 0, end, instanceId } of piece.slices) {
       if (!this.visible(mesh)) continue;
       const total = triangleCount(mesh), last = Math.min(total, end ?? total);
@@ -157,7 +164,7 @@ export class InspectionSelection {
 
   dispose() {
     this.clear();
-    this.restoreVisibility();
+    this.filters.dispose();
     this.objects.removeFromParent();
     this.material.dispose();
   }

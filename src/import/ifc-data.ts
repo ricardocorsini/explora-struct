@@ -23,13 +23,29 @@ export interface IfcPieceDetails {
   globalId: string | null;
   groups: IfcPropertyGroup[];
 }
+export interface IfcStorey {
+  expressId: number;
+  name: string;
+  elevation: number | null;
+}
+export interface IfcSpatialElement {
+  expressId: number;
+  storeyId: number | null;
+  ifcClass: string | null;
+  name: string | null;
+  globalId: string | null;
+}
+export interface IfcSpatialIndex {
+  storeys: IfcStorey[];
+  elements: IfcSpatialElement[];
+}
 export type IfcRequest =
   | { type: 'geometry'; file: File }
   | { type: 'details'; expressId: number; file?: File };
 export type IfcMessage =
   | { type: 'progress'; text: string }
   | { type: 'error'; message: string }
-  | { type: 'ready'; batches: IfcBatch[]; schema: string; unit: LengthUnit | null; modelId: string }
+  | { type: 'ready'; batches: IfcBatch[]; schema: string; unit: LengthUnit | null; modelId: string; spatial: IfcSpatialIndex }
   | { type: 'details'; details: IfcPieceDetails }
   | { type: 'details-error'; expressId: number; message: string };
 

@@ -1,7 +1,9 @@
-import { ArrowLeft, BoxSelect, ChevronLeft, ChevronRight, Crosshair, Eye, EyeOff, Focus, FolderOpen, LoaderCircle, MapPin, Ruler, ScanLine, X } from 'lucide-react';
+import { ArrowLeft, BoxSelect, ChevronLeft, ChevronRight, Crosshair, Eye, EyeOff, Focus, FolderOpen, Layers, LoaderCircle, MapPin, Ruler, ScanLine, X } from 'lucide-react';
+import { IfcBrowser } from './IfcBrowser';
 import type { Game } from './game/game';
 import { inspectionPresets, type InspectionPreset } from './game/inspection-camera';
 import { sectionAxisLabels, sectionSteps, type SectionAxis } from './game/inspection-section';
+import { ifcFilterActive, unassigned } from './game/ifc-tree';
 import type { InspectionPieceView, View } from './game/types';
 
 const presets = Object.keys(inspectionPresets) as InspectionPreset[];
@@ -89,7 +91,7 @@ function PieceCard({ piece, game, isolated }: { piece: InspectionPieceView; game
                 <div><dt>Nome</dt><dd>{details.name ?? missing}</dd></div>
                 <div><dt>Classe</dt><dd>{details.ifcClass ?? missing}</dd></div>
                 <div><dt>Tipo</dt><dd>{details.elementType ?? missing}</dd></div>
-                <div><dt>Pavimento</dt><dd>{details.storey ?? missing}</dd></div>
+                <div><dt>Pavimento</dt><dd>{details.storey ?? unassigned}</dd></div>
                 <div><dt>GlobalId</dt><dd className="piece-guid">{details.globalId ?? missing}</dd></div>
               </>
             )}
@@ -123,6 +125,7 @@ function PieceCard({ piece, game, isolated }: { piece: InspectionPieceView; game
 export function InspectionPanel({ game, view, onPick }: { game: Game; view: View; onPick: () => void }) {
   const perspective = view.inspectionPreset === 'perspective';
   const direct = view.inspectionEntry === 'model';
+  const ifcIndex = view.inspectionIfcOpen ? view.inspectionIfc : null;
   return (
     <>
       <header className="inspection-toolbar">
@@ -135,6 +138,14 @@ export function InspectionPanel({ game, view, onPick }: { game: Game; view: View
             </div>
           </div>
           <div className="inspection-actions">
+            {view.inspectionIfc && (
+              <button type="button" data-pad disabled={!!view.busy}
+                aria-expanded={view.inspectionIfcOpen}
+                aria-controls={ifcIndex ? 'inspection-ifc-browser' : undefined}
+                onClick={() => game.toggleInspectionIfc()}>
+                <Layers aria-hidden="true" /> Pavimentos IFC{ifcFilterActive(view.inspectionIfcFilters) && ' · filtros ativos'}
+              </button>
+            )}
             <button type="button" data-pad data-default onClick={() => game.frameInspection()}>
               <Focus aria-hidden="true" /> Enquadrar modelo
             </button>
@@ -155,38 +166,36 @@ export function InspectionPanel({ game, view, onPick }: { game: Game; view: View
           </div>
         </div>
         {direct && (
-          <>
-            <div className="inspection-entry-actions" role="group" aria-label="Explorar ou trocar o modelo">
-              <button type="button" data-pad disabled={!!view.busy} onClick={() => void game.play('tour')}>
-                <MapPin aria-hidden="true" /> Passeio a pé
+          <div className="inspection-entry-actions" role="group" aria-label="Explorar ou trocar o modelo">
+            <button type="button" data-pad disabled={!!view.busy} onClick={() => void game.play('tour')}>
+              <MapPin aria-hidden="true" /> Passeio a pé
+            </button>
+            <button type="button" data-pad disabled={!!view.busy || (view.gameReady && !view.total)}
+              onClick={() => void game.play('game')}>
+              <Crosshair aria-hidden="true" /> Desafio
+            </button>
+            {!view.original && (
+              <button type="button" data-pad disabled={!!view.busy} onClick={() => game.adjustInspectionUnit()}>
+                <Ruler aria-hidden="true" /> Ajustar unidade
               </button>
-              <button type="button" data-pad disabled={!!view.busy || (view.gameReady && !view.total)}
-                onClick={() => void game.play('game')}>
-                <Crosshair aria-hidden="true" /> Desafio
-              </button>
-              {!view.original && (
-                <button type="button" data-pad disabled={!!view.busy} onClick={() => game.adjustInspectionUnit()}>
-                  <Ruler aria-hidden="true" /> Ajustar unidade
-                </button>
-              )}
-              <button type="button" data-pad disabled={!!view.busy} onClick={onPick}>
-                <FolderOpen aria-hidden="true" /> Abrir outro modelo
-              </button>
-            </div>
-            {view.busy && (
-              <p className="inspection-preparing" role="status">
-                <LoaderCircle aria-hidden="true" /> {view.busy}
-              </p>
             )}
-            {view.error && (
-              <div className="inspection-error" role="alert">
-                <span>{view.error}</span>
-                <button type="button" data-pad aria-label="Fechar aviso" onClick={() => game.clearError()}>
-                  <X aria-hidden="true" />
-                </button>
-              </div>
-            )}
-          </>
+            <button type="button" data-pad disabled={!!view.busy} onClick={onPick}>
+              <FolderOpen aria-hidden="true" /> Abrir outro modelo
+            </button>
+          </div>
+        )}
+        {view.busy && (
+          <p className="inspection-preparing" role="status">
+            <LoaderCircle aria-hidden="true" /> {view.busy}
+          </p>
+        )}
+        {view.error && (
+          <div className="inspection-error" role="alert">
+            <span>{view.error}</span>
+            <button type="button" data-pad aria-label="Fechar aviso" onClick={() => game.clearError()}>
+              <X aria-hidden="true" />
+            </button>
+          </div>
         )}
         <div className="inspection-views" role="group" aria-label="Vistas técnicas">
           <span className="micro" aria-hidden="true">Vistas</span>
@@ -208,13 +217,18 @@ export function InspectionPanel({ game, view, onPick }: { game: Game; view: View
         </div>
         <SectionControls game={game} view={view} />
       </header>
-      {view.inspectionPiece && (
-        <PieceCard
-          key={view.inspectionPiece.format === 'IFC' ? view.inspectionPiece.expressId : 'GLB'}
-          piece={view.inspectionPiece}
-          game={game}
-          isolated={view.inspectionVisibility === 'isolated'}
-        />
+      {(ifcIndex || view.inspectionPiece) && (
+        <div className="inspection-sidebar">
+          {ifcIndex && <IfcBrowser game={game} view={view} index={ifcIndex} />}
+          {view.inspectionPiece && (
+            <PieceCard
+              key={view.inspectionPiece.format === 'IFC' ? view.inspectionPiece.expressId : 'GLB'}
+              piece={view.inspectionPiece}
+              game={game}
+              isolated={view.inspectionVisibility === 'isolated'}
+            />
+          )}
+        </div>
       )}
       <footer className="inspection-help">
         <span className="inspection-projection">{perspective ? 'Perspectiva' : 'Ortográfica'}</span>

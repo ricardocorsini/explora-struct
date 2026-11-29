@@ -18,6 +18,7 @@ import { avatar, releaseObject } from './art';
 import { InspectionCamera, type InspectionCameraState, type InspectionPreset } from './inspection-camera';
 import { InspectionSection, type InspectionSectionState, type SectionAxis } from './inspection-section';
 import { InspectionSelection, type InspectionPiece } from './inspection-selection';
+import { allIfc, ifcFilterActive, ifcMatches, type IfcFilters } from './ifc-tree';
 
 type PlayRuntime = typeof import('./play-runtime');
 const afterPaint = () => new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
@@ -446,23 +447,26 @@ export class Game {
     }
     if (this.audio.enabled) this.audio.play('start');
   }
-  async play(mode: Mode = this.view.mode) {
+  async play(mode: Mode = this.view.mode, storeyId?: number) {
     const phase = this.view.phase;
-    const direct = phase === 'inspecting' && this.view.inspectionEntry === 'model';
+    const direct = phase === 'inspecting' && (this.view.inspectionEntry === 'model' || storeyId !== undefined);
     const scene = this.loaded;
     if (!scene || this.preparing || (!direct && phase !== 'menu' && phase !== 'won' && phase !== 'lost')) return;
     this.audio.unlock();
-    if (this.level && !this.level.hasCuts && this.level.measureDamage().removedVolume === 0) {
+    const reuse = this.level && !this.level.hasCuts && this.level.measureDamage().removedVolume === 0
+      ? this.level : undefined;
+    if (reuse && storeyId === undefined) {
       this.enterMode(mode);
       return;
     }
-    const previousLayout = this.level?.layout;
-    const restoring = scene.hasGameplayCuts || !!previousLayout;
+    const previousLayout = storeyId === undefined ? this.level?.layout : undefined;
+    const restoring = !reuse && (scene.hasGameplayCuts || !!this.level);
     const request = new AbortController();
     this.preparing = request;
     this.patch({
       phase: direct ? 'inspecting' : 'loading',
-      busy: restoring ? 'Restaurando a estrutura…' : 'Preparando colisões e caminhos…',
+      busy: reuse ? 'Validando o piso do pavimento…' :
+        restoring ? 'Restaurando a estrutura…' : 'Preparando colisões e caminhos…',
       error: '',
     });
     let replacement: ModelScene | undefined;
@@ -470,6 +474,15 @@ export class Game {
       // Deixa o estado de preparação chegar à tela antes do trabalho de colisão.
       await afterPaint();
       if (request.signal.aborted) return;
+      if (reuse && this.runtime && storeyId !== undefined) {
+        const spawn = this.runtime.ifcStoreySpawn(scene, reuse.world, reuse.terrain, storeyId);
+        this.finishAttempt('interrompida');
+        this.updateLevelSpawn(reuse, this.runtime, spawn);
+        this.markIfcSpawn(storeyId, spawn);
+        this.patch({ busy: '' });
+        this.enterMode(mode);
+        return;
+      }
       if (restoring) {
         const asset = await prepareModel(scene.asset.sourceFile, request.signal);
         if (request.signal.aborted) {
@@ -488,7 +501,9 @@ export class Game {
       const runtime = this.runtime ??= await import('./play-runtime');
       await runtime.initEngines();
       if (request.signal.aborted) return;
-      const build = () => runtime.buildLevel(replacement ?? scene, { previousLayout, preferredSpawn: this.preferredSpawn });
+      const build = () => runtime.buildLevel(replacement ?? scene, {
+        previousLayout, storeyId, preferredSpawn: storeyId === undefined ? this.preferredSpawn : undefined,
+      });
       const level = !replacement && this.inspectionSelection
         ? this.inspectionSelection.withUnfilteredModel(build)
         : build();
@@ -521,6 +536,7 @@ export class Game {
       performance.mark('explorastruct:physics-ready', {
         detail: { metres: scene.metres, spawn: level.layout.spawn.toArray() },
       });
+      if (storeyId !== undefined) this.markIfcSpawn(storeyId, level.layout.spawn);
       this.patch({ phase, busy: '', gameReady: true, total: mission.beacons.length, record: this.courseRecord() });
       if (direct && !this.inspectionSelection && mode === 'game' && !mission.beacons.length)
         this.beginInspection('model');
@@ -533,12 +549,15 @@ export class Game {
       this.patch({
         phase,
         busy: '',
-        error: direct ? reason + ' ' + preparationHelp : reason,
+        error: direct && this.view.inspectionEntry === 'model' ? reason + ' ' + preparationHelp : reason,
       });
     } finally {
       replacement?.dispose();
       if (this.preparing === request) this.preparing = undefined;
     }
+  }
+  private markIfcSpawn(storeyId: number, spawn: T.Vector3) {
+    performance.mark('explorastruct:ifc-storey-spawn', { detail: { storeyId, spawn: spawn.toArray() } });
   }
   private enterMode(mode: Mode) {
     if (mode === 'game' && !this.mission?.beacons.length) {
@@ -681,11 +700,16 @@ export class Game {
       inspectionPreset: this.inspection.preset,
       inspectionPiece: null,
       inspectionVisibility: 'all',
+      inspectionIfc: scene.asset.ifcSpatial ?? null,
+      inspectionIfcOpen: false,
+      inspectionIfcFilters: allIfc,
+      inspectionIfcNotice: '',
       inspectionSection: null,
       inspectionSectionAxes: this.inspectionSection.availableAxes,
       aim: false,
       target: false,
       hint: '',
+      error: '',
     });
     // O evento de saída do pointer lock não pode reabrir a pausa.
     this.releaseControls();
@@ -727,7 +751,37 @@ export class Game {
       this.clearInspectionSelection();
     this.patch({ inspectionSection: section?.controls() ?? null });
   }
-  private async pickInspection(x: number, y: number) {
+  toggleInspectionIfc() {
+    if (!this.view.inspectionIfc || this.view.phase !== 'inspecting' || this.view.busy) return;
+    this.patch({ inspectionIfcOpen: !this.view.inspectionIfcOpen, inspectionIfcNotice: '' });
+  }
+  filterInspectionIfc(filters: IfcFilters) {
+    const { inspectionIfc: index, phase, busy } = this.view;
+    const selection = this.inspectionSelection;
+    if (!index || !selection || phase !== 'inspecting' || busy) return;
+    selection.filterIfc(ifcFilterActive(filters)
+      ? new Set(index.elements.filter((element) => ifcMatches(element, filters)).map((element) => element.expressId))
+      : undefined);
+    if (this.inspectionTarget && !selection.allows(this.inspectionTarget)) this.clearInspectionSelection();
+    this.patch({ inspectionIfcFilters: filters, inspectionIfcNotice: '', error: '' });
+  }
+  selectInspectionIfc(expressId: number) {
+    const piece = this.inspectionSelection?.ifcPiece(expressId);
+    if (!piece || this.view.phase !== 'inspecting' || this.view.busy) return;
+    if (!this.inspectionSelection?.allows(piece)) {
+      this.patch({ inspectionIfcNotice: 'A peça está oculta. Confira o isolamento e a visibilidade.' });
+      return;
+    }
+    void this.showInspectionPiece(piece, true);
+  }
+  playFromInspectionStorey() {
+    const { phase, inspectionIfc, inspectionIfcFilters } = this.view;
+    const id = inspectionIfcFilters.floor;
+    if (phase === 'inspecting' && typeof id === 'number' &&
+        inspectionIfc?.storeys.some(({ expressId }) => expressId === id))
+      return this.play('tour', id);
+  }
+  private pickInspection(x: number, y: number) {
     const selection = this.inspectionSelection;
     if (this.view.phase !== 'inspecting' || !selection) return;
     const piece = selection.pick(x, y, this.inspection.camera, this.inspectionSection?.plane);
@@ -735,17 +789,32 @@ export class Game {
       this.clearInspectionSelection();
       return;
     }
+    void this.showInspectionPiece(piece);
+  }
+  private async showInspectionPiece(piece: InspectionPiece, frame = false) {
+    const selection = this.inspectionSelection;
+    if (!selection) return;
     const selected = this.view.inspectionPiece;
     if (piece.format === 'IFC' && selected?.format === 'IFC' &&
-        piece.expressId === selected.expressId && selected.status !== 'unavailable') return;
+        piece.expressId === selected.expressId && selected.status !== 'unavailable') {
+      if (frame) this.frameInspection(true);
+      return;
+    }
     const version = ++this.inspectionVersion;
     const bounds = selection.show(piece);
     if (bounds.isEmpty()) {
       this.clearInspectionSelection();
       return;
     }
+    if (this.inspectionSection && !this.inspectionSection.mayShow(bounds)) {
+      this.clearInspectionSelection();
+      this.patch({ inspectionIfcNotice: 'A peça ficou fora do plano de corte atual.' });
+      return;
+    }
     this.inspectionTarget = piece;
     this.inspectionBounds = bounds;
+    if (frame) this.inspection.fit(bounds);
+    if (this.view.inspectionIfcNotice) this.patch({ inspectionIfcNotice: '' });
     if (piece.format === 'GLB') {
       this.patch({ inspectionPiece: { format: 'GLB', name: piece.name, instanceId: piece.instanceId } });
       return;
@@ -756,8 +825,14 @@ export class Game {
       const source = this.loaded?.asset.sourceFile;
       if (!source) throw Error('O arquivo IFC não está disponível.');
       const details = await (this.inspectionDetails ??= new IfcDetailsReader(source)).get(piece.expressId);
-      if (version === this.inspectionVersion)
-        this.patch({ inspectionPiece: { ...key, status: 'ready', details } });
+      if (version === this.inspectionVersion) {
+        const index = this.view.inspectionIfc;
+        const element = index?.elements.find(({ expressId }) => expressId === piece.expressId);
+        const storey = index?.storeys.find(({ expressId }) => expressId === element?.storeyId);
+        this.patch({ inspectionPiece: {
+          ...key, status: 'ready', details: element ? { ...details, storey: storey?.name ?? null } : details,
+        } });
+      }
     } catch {
       if (version === this.inspectionVersion)
         this.patch({ inspectionPiece: { ...key, status: 'unavailable' } });
@@ -775,14 +850,14 @@ export class Game {
     if (this.view.phase !== 'inspecting' || !selection || !part) return;
     selection.hide(part);
     this.clearInspectionSelection();
-    this.patch({ inspectionVisibility: selection.visibility });
+    this.patch({ inspectionVisibility: selection.visibility, inspectionIfcNotice: '' });
   }
   isolateInspectionPiece() {
     const selection = this.inspectionSelection, part = this.inspectionTarget;
     if (this.view.phase !== 'inspecting' || !selection || !part) return;
     selection.isolate(part);
     this.inspection.fit(this.inspectionBounds);
-    this.patch({ inspectionVisibility: selection.visibility });
+    this.patch({ inspectionVisibility: selection.visibility, inspectionIfcNotice: '' });
   }
   restoreInspectionVisibility() {
     const selection = this.inspectionSelection;
@@ -790,7 +865,7 @@ export class Game {
     const isolated = selection.visibility === 'isolated';
     selection.restoreVisibility();
     if (isolated) this.inspection.fit();
-    this.patch({ inspectionVisibility: selection.visibility });
+    this.patch({ inspectionVisibility: selection.visibility, inspectionIfcNotice: '' });
   }
   frameInspection(selection = false) {
     if (this.view.phase !== 'inspecting' || (selection && !this.inspectionBounds)) return;
@@ -815,7 +890,10 @@ export class Game {
     this.inspectionDetails?.dispose();
     this.inspectionActors = this.inspectionSelection = this.inspectionDetails = undefined;
     this.inspectionSection = undefined;
-    this.patch({ inspectionVisibility: 'all', inspectionSection: null, inspectionSectionAxes: [] });
+    this.patch({
+      inspectionVisibility: 'all', inspectionSection: null, inspectionSectionAxes: [],
+      inspectionIfc: null, inspectionIfcOpen: false, inspectionIfcFilters: allIfc, inspectionIfcNotice: '',
+    });
     this.stage.setInspection(false);
     if (this.player && original) {
       this.player.actor.root.visible = original.pilot;
@@ -892,6 +970,11 @@ export class Game {
       this.hint('Ponto marcado. O espaço para caminhar será conferido ao iniciar.');
       return;
     }
+    this.updateLevelSpawn(level, runtime, point);
+    this.menu();
+    this.hint('Ponto de partida definido.');
+  }
+  private updateLevelSpawn(level: Level, runtime: PlayRuntime, point: T.Vector3) {
     runtime.setLevelSpawn(level, point);
     if (!level.authored) {
       this.mission?.dispose();
@@ -902,8 +985,6 @@ export class Game {
         mode: this.mission.beacons.length ? this.view.mode : 'tour',
       });
     }
-    this.menu();
-    this.hint('Ponto de partida definido.');
   }
   respawn() {
     if (!this.player || this.view.phase !== 'paused') return;

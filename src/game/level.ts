@@ -15,7 +15,8 @@ export const RADIUS = 0.3,
   FEET = RADIUS + HALF;
 export const FIXED = 1 / 60;
 const identity = { x: 0, y: 0, z: 0, w: 1 },
-  down = new T.Vector3(0, -1, 0);
+  down = new T.Vector3(0, -1, 0),
+  floorLift = 0.022;
 
 export interface Layout {
   spawn: T.Vector3;
@@ -115,7 +116,7 @@ export function safeFloor(world: R.World, candidate: T.Vector3, terrain: R.Colli
   const ray = new R.Ray({ x: candidate.x, y: candidate.y + 0.37, z: candidate.z }, down);
   const hit = terrain.castRayAndGetNormal(ray, 0.9, true);
   if (!hit || hit.normal.y < 0.63) return null;
-  const feet = new T.Vector3(candidate.x, ray.origin.y - hit.timeOfImpact + 0.022, candidate.z);
+  const feet = new T.Vector3(candidate.x, ray.origin.y - hit.timeOfImpact + floorLift, candidate.z);
   const headroom = world.intersectionWithShape(
     { x: feet.x, y: feet.y + FEET + 0.075, z: feet.z },
     identity,
@@ -142,6 +143,50 @@ export function safeFloor(world: R.World, candidate: T.Vector3, terrain: R.Colli
   }
   return feet;
 }
+
+export function ifcStoreySpawn(
+  { asset }: ModelScene, world: R.World, terrain: R.Collider, storeyId: number,
+) {
+  const spatial = asset.ifcSpatial;
+  const storey = spatial?.storeys.find((item) => item.expressId === storeyId);
+  if (!spatial || !storey) throw Error('O pavimento escolhido não foi encontrado no IFC.');
+  const floors = new Set<number>();
+  const floorClass = /^Ifc(Slab|Covering|Plate|Stair|StairFlight|Ramp|RampFlight)(StandardCase|ElementedCase)?$/i;
+  for (const element of spatial.elements) {
+    if (element.storeyId === storeyId && floorClass.test(element.ifcClass ?? ''))
+      floors.add(element.expressId);
+  }
+  const options: { point: T.Vector3; area: number }[] = [];
+  const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3(), normal = new T.Vector3();
+  asset.content.updateWorldMatrix(true, true);
+  for (const [mesh, owners] of asset.ifcFaceOwners ?? []) {
+    const ix = mesh.geometry.index;
+    const count = ix?.count ?? mesh.geometry.getAttribute('position').count;
+    const vertex = (i: number, point: T.Vector3) =>
+      mesh.getVertexPosition(ix ? ix.getX(i) : i, point).applyMatrix4(mesh.matrixWorld);
+    for (let i = 0; i < owners.length; i += 2) {
+      if (!floors.has(owners[i + 1])) continue;
+      const end = Math.min(count, (owners[i + 2] ?? count / 3) * 3);
+      for (let j = owners[i] * 3; j < end; j += 3) {
+        vertex(j, a);
+        vertex(j + 1, b).sub(a);
+        vertex(j + 2, c).sub(a);
+        normal.crossVectors(b, c);
+        const area = normal.length() / 2;
+        if (area >= 0.0001 && normal.y >= area * 1.4)
+          options.push({ point: a.clone().addScaledVector(b, 1 / 3).addScaledVector(c, 1 / 3), area });
+      }
+    }
+  }
+  options.sort((a, b) => b.area - a.area);
+  for (const { point } of options.slice(0, 250)) {
+    const feet = safeFloor(world, point, terrain);
+    // O raio do validador é mais longo que a tolerância. Não aceite um piso vizinho.
+    if (feet && Math.abs(feet.y - floorLift - point.y) < 0.02) return feet;
+  }
+  throw Error('O pavimento “' + storey.name + '” não tem um piso associado com espaço livre para o personagem.');
+}
+
 function autoSpawn(
   world: R.World,
   terrain: R.Collider,
@@ -286,7 +331,8 @@ function navigation(positions: Float32Array, indices: Uint32Array, dim: T.Vector
 /** Monta só a partida. O chamador continua dono do modelo visual em caso de erro. */
 export function buildLevel(
   scene: ModelScene,
-  { previousLayout, preferredSpawn }: { previousLayout?: Layout; preferredSpawn?: T.Vector3 } = {},
+  { previousLayout, preferredSpawn, storeyId }:
+    { previousLayout?: Layout; preferredSpawn?: T.Vector3; storeyId?: number } = {},
 ): Level {
   const { asset, root: model, placement, box } = scene;
   const dim = box.getSize(new T.Vector3());
@@ -342,10 +388,12 @@ export function buildLevel(
       R.ColliderDesc.trimesh(positions, indices, R.TriMeshFlags.FIX_INTERNAL_EDGES),
     );
     world.step();
+    const storeySpawn = storeyId === undefined ? undefined : ifcStoreySpawn(scene, world, terrain, storeyId);
     ({ nav, query } = navigation(positions, indices, dim));
     const start = authoredSpawn && safeFloor(world, authoredSpawn, terrain);
     const manual = preferredSpawn && safeFloor(world, preferredSpawn, terrain);
-    const spawn = previousLayout?.spawn ?? (manual || start || autoSpawn(world, terrain, positions, indices, box, query));
+    const spawn = storeySpawn ?? previousLayout?.spawn ??
+      (manual || start || autoSpawn(world, terrain, positions, indices, box, query));
     const authored = !!start && relays.length > 0;
     const layout: Layout = previousLayout ??
       (authored
@@ -413,7 +461,7 @@ export function buildLevel(
       measureDamage: watchStructure(placement, () => geometryData(placement, true)),
       title: scene.title,
       original: asset.original,
-      spawnAccepted: !preferredSpawn || !!manual,
+      spawnAccepted: !!storeySpawn || !preferredSpawn || !!manual,
       dispose,
     };
   } catch (err) {

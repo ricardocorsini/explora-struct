@@ -1,5 +1,7 @@
-import { IFCBUILDINGSTOREY, type IfcAPI } from 'web-ifc';
-import type { IfcPieceDetails, IfcPropertyGroup } from './ifc-data';
+import {
+  IFCBUILDINGSTOREY, IFCRELAGGREGATES, IFCRELCONTAINEDINSPATIALSTRUCTURE, IFCRELNESTS, type IfcAPI,
+} from 'web-ifc';
+import type { IfcPieceDetails, IfcPropertyGroup, IfcSpatialIndex, IfcStorey } from './ifc-data';
 
 type IfcLine = Record<string, unknown> & { type: number; expressID: number };
 type ReadLine = (id: number, inverse?: string) => IfcLine | undefined;
@@ -24,27 +26,85 @@ function references(raw: unknown): number[] {
   });
 }
 
-function storeyName(id: number, line: ReadLine) {
-  const visited = new Set<number>();
+function readLines(api: IfcAPI, model: number): ReadLine {
+  return (expressId, inverse) => {
+    try {
+      return api.GetLine(model, expressId, false, !!inverse, inverse) ?? undefined;
+    } catch {
+      // Uma referência incompleta não deve esconder os dados válidos da peça.
+      return undefined;
+    }
+  };
+}
+
+const relations = [
+  [IFCRELCONTAINEDINSPATIALSTRUCTURE, 'ContainedInStructure', 'RelatedElements', 'RelatingStructure'],
+  [IFCRELAGGREGATES, 'Decomposes', 'RelatedObjects', 'RelatingObject'],
+  [IFCRELNESTS, 'Nests', 'RelatedObjects', 'RelatingObject'],
+] as const;
+
+const spatialName = (item: IfcLine, id: number) => text(item.Name) ?? text(item.LongName) ?? '#' + id;
+
+function nearestStorey<T>(id: number, storey: (id: number) => T | undefined, parents: (id: number) => number[]) {
+  const visited = new Set([id]);
   const queue = [id];
   for (let i = 0; i < queue.length; i++) {
     const current = queue[i];
-    if (visited.has(current)) continue;
-    visited.add(current);
-    const item = line(current);
-    if (!item) continue;
-    if (item.type === IFCBUILDINGSTOREY)
-      return text(item.Name) ?? text(item.LongName) ?? '#' + current;
-    for (const [key, field] of [
-      ['ContainedInStructure', 'RelatingStructure'],
-      ['Decomposes', 'RelatingObject'],
-      ['Nests', 'RelatingObject'],
-    ]) {
-      for (const parent of references(line(current, key)?.[key]))
-        queue.push(...references(line(parent)?.[field]));
+    const found = storey(current);
+    if (found !== undefined) return found;
+    for (const parent of parents(current)) {
+      if (visited.has(parent)) continue;
+      visited.add(parent);
+      queue.push(parent);
     }
   }
   return null;
+}
+
+function storeyName(id: number, line: ReadLine) {
+  return nearestStorey(id, (current) => {
+    const item = line(current);
+    return item?.type === IFCBUILDINGSTOREY ? spatialName(item, current) : undefined;
+  }, (current) => relations.flatMap(([, inverse, , parent]) =>
+    references(line(current, inverse)?.[inverse]).flatMap((rel) => references(line(rel)?.[parent]))));
+}
+
+/** Índice leve da geometria já tessellada, sem propriedades ou heurísticas de elevação. */
+export function readIfcSpatialIndex(api: IfcAPI, model: number, ids: Iterable<number>): IfcSpatialIndex {
+  const line = readLines(api, model);
+  const eachLine = (type: number, visit: (item: IfcLine, id: number) => void) => {
+    const handles = api.GetLineIDsWithType(model, type);
+    for (let i = 0, size = handles.size(); i < size; i++) {
+      const id = handles.get(i), item = line(id);
+      if (item) visit(item, id);
+    }
+  };
+  const storeys = new Map<number, IfcStorey>();
+  eachLine(IFCBUILDINGSTOREY, (item, id) => {
+    const raw = object(item.Elevation)?.value;
+    const elevation = typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
+    storeys.set(id, { expressId: id, name: spatialName(item, id), elevation });
+  });
+  const parents = new Map<number, number[]>();
+  for (const [type, , related, relating] of relations) eachLine(type, (rel) => {
+    const owners = references(rel[relating]);
+    if (!owners.length) return;
+    for (const id of references(rel[related])) {
+      const current = parents.get(id);
+      if (current) current.push(...owners);
+      else parents.set(id, [...owners]);
+    }
+  });
+  const elements = Array.from(ids, (expressId) => {
+    const item = line(expressId);
+    const storeyId = nearestStorey(expressId, (id) => storeys.has(id) ? id : undefined, (id) => parents.get(id) ?? []);
+    return {
+      expressId, storeyId,
+      ifcClass: api.GetNameFromTypeCode(item?.type ?? api.GetLineType(model, expressId)) || null,
+      name: text(item?.Name), globalId: text(item?.GlobalId),
+    };
+  });
+  return { storeys: [...storeys.values()], elements };
 }
 
 function valueText(raw: unknown, line: ReadLine): string | null {
@@ -129,14 +189,7 @@ function propertyGroup(set: IfcLine, line: ReadLine): IfcPropertyGroup | null {
 }
 
 export function readIfcPiece(api: IfcAPI, model: number, id: number): IfcPieceDetails {
-  const line: ReadLine = (expressId, inverse) => {
-    try {
-      return api.GetLine(model, expressId, false, !!inverse, inverse) ?? undefined;
-    } catch {
-      // Uma referência incompleta não deve esconder os dados válidos da peça.
-      return undefined;
-    }
-  };
+  const line = readLines(api, model);
   const item = line(id);
   if (!item) throw Error('O elemento selecionado não foi encontrado no IFC.');
   const defined = new Set([

@@ -39,6 +39,7 @@ export class InspectionVisibility {
   private readonly hiddenIfc = new Set<number>();
   private readonly hiddenGlb = new Map<T.Mesh, Set<number | undefined>>();
   private isolated?: InspectionKey;
+  private ifcFilter?: ReadonlySet<number>;
   private readonly undo: (() => void)[] = [];
   private readonly proxies = new Map<T.Mesh, { mesh: T.InstancedMesh; ids: number[] }>();
 
@@ -72,15 +73,25 @@ export class InspectionVisibility {
     return key.format === 'IFC' ? this.allowsIfc(key.expressId) : this.allowsGlb(key.mesh, key.instanceId);
   }
 
+  filterIfc(ids?: ReadonlySet<number>) {
+    this.ifcFilter = ids;
+    this.apply();
+  }
+
   restore() {
     this.hiddenIfc.clear();
     this.hiddenGlb.clear();
     this.isolated = undefined;
-    this.resetRendering();
+    this.apply();
+  }
+
+  dispose() {
+    this.ifcFilter = undefined;
+    this.restore();
   }
 
   withUnfilteredModel<T>(work: () => T): T {
-    if (this.state === 'all') return work();
+    if (this.state === 'all' && !this.ifcFilter) return work();
     this.resetRendering();
     try {
       return work();
@@ -101,7 +112,8 @@ export class InspectionVisibility {
 
   private allowsIfc(id: number) {
     const only = this.isolated;
-    return !this.hiddenIfc.has(id) && (!only || (only.format === 'IFC' && only.expressId === id));
+    return (!this.ifcFilter || this.ifcFilter.has(id)) && !this.hiddenIfc.has(id) &&
+      (!only || (only.format === 'IFC' && only.expressId === id));
   }
 
   private allowsGlb(mesh: T.Mesh, instanceId?: number) {
@@ -124,6 +136,7 @@ export class InspectionVisibility {
 
   private apply() {
     this.resetRendering();
+    if (this.state === 'all' && !this.ifcFilter) return;
     this.root.updateWorldMatrix(true, true);
     this.root.traverseVisible((object) => {
       if (object instanceof T.Mesh) {
@@ -143,7 +156,7 @@ export class InspectionVisibility {
   private filterIfcBatch(mesh: T.Mesh) {
     const owners = this.ifcOwners!.get(mesh);
     if (!owners) {
-      if (this.isolated) this.hideLayers(mesh);
+      if (this.isolated || this.ifcFilter) this.hideLayers(mesh);
       return;
     }
     const triangles = triangleCount(mesh);
