@@ -3,6 +3,7 @@ import type { Attempt } from './attempts';
 import type { RecordResult } from './records';
 import type { ImportInfo } from '../import/units';
 import type { InspectionPreset } from './inspection-camera';
+import type { InspectionVisibilityState } from './inspection-visibility';
 import type { IfcPieceDetails } from '../import/ifc-data';
 export type Phase =
   'pilots' | 'import' | 'loading' | 'menu' | 'playing' | 'paused' | 'inspecting' | 'won' | 'lost' | 'placing' | 'fatal';
@@ -24,6 +25,7 @@ export interface View {
   mode: Mode;
   inspectionPreset: InspectionPreset;
   inspectionPiece: InspectionPieceView | null;
+  inspectionVisibility: InspectionVisibilityState;
   model: string;
   original: boolean;
   complete: number;
@@ -63,6 +65,7 @@ export const initialView: View = {
   mode: 'game',
   inspectionPreset: 'perspective',
   inspectionPiece: null,
+  inspectionVisibility: 'all',
   model: 'Estação Maré',
   original: true,
   complete: 0,

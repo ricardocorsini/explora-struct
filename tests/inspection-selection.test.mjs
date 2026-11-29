@@ -103,3 +103,140 @@ test('no GLB um clique resolve o nome e somente a instância atingida', (t) => {
   mesh.visible = false;
   assert.equal(pick(selection, 2, 0), null);
 });
+
+test('isola o pilar inteiro em lotes diferentes e restaura os grupos originais em um clique', (t) => {
+  const root = new T.Group();
+  const masonry = new T.Mesh(geometry([[-2, 0], [0, 0], [2, 0]]), [material(), material()]);
+  masonry.geometry.addGroup(0, 6, 0);
+  masonry.geometry.addGroup(6, 3, 1);
+  const trim = new T.Mesh(geometry([[0, 2]]), material());
+  const floor = new T.Mesh(geometry([[0, -2]]), material());
+  const extra = new T.Group();
+  root.add(masonry, trim, floor);
+  const selection = new InspectionSelection(root, new Map([
+    [masonry, Uint32Array.of(0, 17, 1, 28, 2, 17)],
+    [trim, Uint32Array.of(0, 17)], [floor, Uint32Array.of(0, 39)],
+  ]), [extra]);
+  t.after(() => selection.dispose());
+  const originalGroups = masonry.geometry.groups;
+  const originalMaterial = masonry.material;
+  const id = masonry.geometry.index;
+  const piece = pick(selection, -2, 0);
+  selection.show(piece);
+  selection.isolate(piece);
+  assert.equal(selection.visibility, 'isolated');
+  assert.deepEqual(masonry.geometry.groups, [{ start: 0, count: 3, materialIndex: 0 },
+    { start: 6, count: 3, materialIndex: 1 }]);
+  assert.equal(masonry.geometry.index, id);
+  assert.equal(pick(selection, -2, 0)?.expressId, 17);
+  assert.equal(pick(selection, 2, 0)?.expressId, 17);
+  assert.equal(pick(selection, 0, 2)?.expressId, 17);
+  assert.equal(selection.highlight.children.length, 3);
+  assert.equal(pick(selection, 0, 0), null);
+  assert.equal(pick(selection, 0, -2), null);
+  assert.equal(floor.layers.mask, 0);
+  assert.equal(extra.visible, false);
+  selection.restoreVisibility();
+  assert.equal(selection.visibility, 'all');
+  assert.equal(masonry.geometry.groups, originalGroups);
+  assert.equal(masonry.material, originalMaterial);
+  assert.equal(floor.layers.mask, 1);
+  assert.equal(extra.visible, true);
+  assert.equal(pick(selection, 0, 0)?.expressId, 28);
+  assert.equal(pick(selection, 0, -2)?.expressId, 39);
+});
+
+test('ocultar na frente limpa o destaque e permite selecionar atrás sem ocultar o restante do lote', () => {
+  const root = new T.Group();
+  const batch = new T.Mesh(geometry([[0, 0], [2, 0]]), material());
+  const behind = new T.Mesh(geometry([[0, 0]]), material());
+  behind.position.z = -1;
+  root.add(batch, behind);
+  const selection = new InspectionSelection(root, new Map([
+    [batch, Uint32Array.of(0, 31, 1, 32)], [behind, Uint32Array.of(0, 33)],
+  ]));
+  const materialBefore = batch.material, groupsBefore = batch.geometry.groups;
+  const front = pick(selection, 0, 0);
+  assert.equal(front?.expressId, 31);
+  selection.show(front);
+  selection.hide(front);
+  assert.equal(selection.visibility, 'hidden');
+  assert.deepEqual(batch.geometry.groups, [{ start: 3, count: 3, materialIndex: 0 }]);
+  assert.equal(selection.highlight.children.length, 0);
+  assert.equal(pick(selection, 0, 0)?.expressId, 33);
+  assert.equal(pick(selection, 2, 0)?.expressId, 32);
+  selection.hide(pick(selection, 0, 0));
+  assert.equal(pick(selection, 0, 0), null);
+  selection.dispose();
+  assert.equal(batch.material, materialBefore);
+  assert.equal(batch.geometry.groups, groupsBefore);
+  assert.equal(behind.layers.mask, 1);
+  assert.equal(pick(selection, 0, 0)?.expressId, 31);
+});
+
+test('ocultar uma malha GLB não equivale a ocultar suas filhas e preserva as camadas do arquivo', (t) => {
+  const root = new T.Group();
+  const parent = new T.Mesh(geometry([[0, 0]]), material());
+  const child = new T.Mesh(geometry([[2, 0]]), material());
+  const originallyHidden = new T.Mesh(geometry([[4, 0]]), material());
+  originallyHidden.visible = false;
+  parent.layers.enable(2);
+  root.add(parent, originallyHidden);
+  parent.add(child);
+  const selection = new InspectionSelection(root);
+  t.after(() => selection.dispose());
+  selection.hide(pick(selection, 0, 0));
+  assert.equal(parent.layers.mask, 0);
+  assert.equal(parent.visible, true);
+  const remaining = pick(selection, 2, 0);
+  assert.equal(remaining?.mesh, child);
+  selection.isolate(remaining);
+  assert.equal(pick(selection, 2, 0)?.mesh, child);
+  selection.restoreVisibility();
+  assert.equal(parent.layers.mask, 5);
+  assert.equal(pick(selection, 0, 0)?.mesh, parent);
+  assert.equal(pick(selection, 2, 0)?.mesh, child);
+  assert.equal(pick(selection, 4, 0), null);
+});
+
+test('o GLB instanciado renderiza só os sobreviventes sem mudar matrizes ou identidade do arquivo', (t) => {
+  const root = new T.Group(), scene = new T.Scene();
+  root.position.x = 3;
+  scene.add(root);
+  const mesh = new T.InstancedMesh(geometry([[0, 0]]), material(), 2);
+  const front = new T.Matrix4().makeTranslation(0, 0, 1);
+  const back = new T.Matrix4().makeTranslation(0, 0, -1);
+  const backColor = new T.Color(0x0088ff);
+  mesh.setMatrixAt(0, front);
+  mesh.setMatrixAt(1, back);
+  mesh.setColorAt(0, new T.Color(0xffaa00));
+  mesh.setColorAt(1, backColor);
+  root.add(mesh);
+  const selection = new InspectionSelection(root);
+  scene.add(selection.objects);
+  t.after(() => selection.dispose());
+  assert.equal(pick(selection, 3, 0)?.instanceId, 0);
+  selection.hide(pick(selection, 3, 0));
+  assert.equal(mesh.count, 2);
+  assert.equal(mesh.layers.mask, 0);
+  const originalFront = new T.Matrix4();
+  mesh.getMatrixAt(0, originalFront);
+  assert.ok(originalFront.equals(front));
+  const views = selection.objects.children.find((child) => child !== selection.highlight);
+  assert.equal(views.children.length, 1);
+  const view = views.children[0];
+  assert.equal(view.count, 1);
+  assert.equal(view.geometry, mesh.geometry);
+  assert.equal(view.matrix.elements[12], 3);
+  const color = new T.Color();
+  view.getColorAt(0, color);
+  assert.ok(color.toArray().every((v, i) => Math.abs(v - backColor.toArray()[i]) < 1e-7));
+  const visible = pick(selection, 3, 0);
+  assert.equal(visible?.mesh, mesh);
+  assert.equal(visible?.instanceId, 1);
+  assert.ok(selection.show(visible).min.z < 0);
+  selection.restoreVisibility();
+  assert.equal(views.children.length, 0);
+  assert.equal(mesh.layers.mask, 1);
+  assert.equal(pick(selection, 3, 0)?.instanceId, 0);
+});

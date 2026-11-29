@@ -1,13 +1,12 @@
 import * as T from 'three';
 import { ifcFaceOwner } from '../import/ifc-data';
+import { InspectionVisibility, triangleCount, type InspectionKey } from './inspection-visibility';
 
 type PieceSlice = { mesh: T.Mesh; first?: number; end?: number; instanceId?: number };
-type Piece =
-  | { format: 'IFC'; expressId: number; slices: PieceSlice[] }
-  | { format: 'GLB'; name: string | null; instanceId?: number; slices: PieceSlice[] };
-
-const triangleCount = (mesh: T.Mesh) =>
-  Math.floor((mesh.geometry.index?.count ?? mesh.geometry.getAttribute('position')?.count ?? 0) / 3);
+export type InspectionPiece = { slices: PieceSlice[] } & (
+  | Extract<InspectionKey, { format: 'IFC' }>
+  | (Extract<InspectionKey, { format: 'GLB' }> & { name: string | null })
+);
 
 function nameOf(mesh: T.Mesh) {
   const own = mesh.userData.name;
@@ -28,6 +27,9 @@ function geometrySlice(mesh: T.Mesh, first: number, end: number) {
 
 export class InspectionSelection {
   readonly highlight = new T.Group();
+  readonly objects = new T.Group();
+  private readonly filters: InspectionVisibility;
+  private highlighted?: InspectionPiece;
   private readonly ray = new T.Raycaster();
   private readonly ndc = new T.Vector2();
   private readonly pointInView = new T.Vector3();
@@ -45,7 +47,13 @@ export class InspectionSelection {
     toneMapped: false,
   });
 
-  constructor(private readonly root: T.Object3D, private readonly ifcOwners?: ReadonlyMap<T.Mesh, Uint32Array>) {
+  constructor(
+    private readonly root: T.Object3D,
+    private readonly ifcOwners?: ReadonlyMap<T.Mesh, Uint32Array>,
+    extras?: readonly T.Object3D[],
+  ) {
+    this.filters = new InspectionVisibility(root, ifcOwners, extras);
+    this.objects.add(this.highlight, this.filters.objects);
     for (const [mesh, owners] of ifcOwners ?? []) {
       for (let i = 0; i < owners.length; i += 2) {
         const id = owners[i + 1], slices = this.byElement.get(id) ?? [];
@@ -56,8 +64,22 @@ export class InspectionSelection {
     }
   }
 
-  pick(x: number, y: number, camera: T.PerspectiveCamera | T.OrthographicCamera): Piece | null {
-    const meshes: T.Mesh[] = [];
+  get visibility() { return this.filters.state; }
+
+  hide(piece: InspectionPiece) {
+    this.filters.hide(piece);
+    if (this.highlighted && !this.filters.allows(this.highlighted)) this.clear();
+  }
+
+  isolate(piece: InspectionPiece) {
+    this.filters.isolate(piece);
+    if (this.highlighted && !this.filters.allows(this.highlighted)) this.clear();
+  }
+
+  restoreVisibility() { this.filters.restore(); }
+
+  pick(x: number, y: number, camera: T.PerspectiveCamera | T.OrthographicCamera): InspectionPiece | null {
+    const meshes = [...this.filters.pickProxies()];
     this.root.updateWorldMatrix(true, true);
     this.root.traverseVisible((obj) => {
       if (obj instanceof T.Mesh && triangleCount(obj)) meshes.push(obj);
@@ -77,20 +99,25 @@ export class InspectionSelection {
           ? ifcFaceOwner(owners, hit.faceIndex, triangleCount(mesh))
           : undefined;
         const slices = id !== undefined ? this.byElement.get(id) : undefined;
-        if (id !== undefined && slices) return { format: 'IFC', expressId: id, slices };
+        if (id !== undefined && slices) {
+          const piece: InspectionPiece = { format: 'IFC', expressId: id, slices };
+          if (this.filters.allows(piece)) return piece;
+        }
       } else {
-        return {
-          format: 'GLB', name: nameOf(mesh), instanceId: hit.instanceId,
-          slices: [{ mesh, instanceId: hit.instanceId }],
+        const source = this.filters.sourceOf(mesh, hit.instanceId);
+        const piece: InspectionPiece = {
+          format: 'GLB', ...source, name: nameOf(source.mesh), slices: [source],
         };
+        if (this.filters.allows(piece)) return piece;
       }
     }
     return null;
   }
 
-  show(piece: Piece) {
+  show(piece: InspectionPiece) {
     this.clear();
     const box = new T.Box3(), local = new T.Box3(), instance = new T.Matrix4();
+    if (!this.filters.allows(piece)) return box;
     for (const { mesh, first = 0, end, instanceId } of piece.slices) {
       if (!this.visible(mesh)) continue;
       const total = triangleCount(mesh), last = Math.min(total, end ?? total);
@@ -106,16 +133,19 @@ export class InspectionSelection {
       if (instanceId !== undefined && mesh instanceof T.InstancedMesh) {
         mesh.getMatrixAt(instanceId, instance);
         overlay.matrix.multiply(instance);
+        if (mesh.morphTexture && overlay.morphTargetInfluences) mesh.getMorphAt(instanceId, overlay);
       }
       overlay.renderOrder = 100;
       this.highlight.add(overlay);
       if (!geo.boundingBox) geo.computeBoundingBox();
       if (geo.boundingBox) box.union(local.copy(geo.boundingBox).applyMatrix4(overlay.matrix));
     }
+    if (!box.isEmpty()) this.highlighted = piece;
     return box;
   }
 
   clear() {
+    this.highlighted = undefined;
     this.highlight.clear();
     for (const geo of this.ownedGeometry) geo.dispose();
     this.ownedGeometry.clear();
@@ -123,7 +153,8 @@ export class InspectionSelection {
 
   dispose() {
     this.clear();
-    this.highlight.removeFromParent();
+    this.restoreVisibility();
+    this.objects.removeFromParent();
     this.material.dispose();
   }
 
