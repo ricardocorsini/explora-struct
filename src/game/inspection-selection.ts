@@ -1,6 +1,8 @@
 import * as T from 'three';
 import { ifcFaceOwner, type IfcSpatialIndex } from '../import/ifc-data';
 import { InspectionAppearance } from './inspection-appearance';
+import { visibleMaterial } from './inspection-edges';
+import { InspectionSnap, type InspectionProjection, type SnapPointer } from './inspection-snap';
 import type { InspectionStyle } from './inspection-styles';
 import { InspectionVisibility, triangleCount, type InspectionKey } from './inspection-visibility';
 
@@ -32,6 +34,7 @@ export class InspectionSelection {
   readonly objects = new T.Group();
   private readonly filters: InspectionVisibility;
   private readonly appearance: InspectionAppearance;
+  private readonly snapper = new InspectionSnap();
   private highlighted?: InspectionPiece;
   private readonly ray = new T.Raycaster();
   private readonly ndc = new T.Vector2();
@@ -82,32 +85,37 @@ export class InspectionSelection {
   setOpacity(percent: number) { return this.appearance.setOpacity(percent); }
   withAppearance<T>(draw: () => T): T { return this.appearance.render(draw); }
 
+  private maskChanged() {
+    this.appearance.invalidate();
+    this.snapper.invalidate();
+  }
+
   filterIfc(ids?: ReadonlySet<number>) {
     this.filters.filterIfc(ids);
-    this.appearance.invalidate();
+    this.maskChanged();
   }
 
   hide(piece: InspectionPiece) {
     this.filters.hide(piece);
-    this.appearance.invalidate();
+    this.maskChanged();
     if (this.highlighted && !this.filters.allows(this.highlighted)) this.clear();
   }
 
   isolate(piece: InspectionPiece) {
     this.filters.isolate(piece);
-    this.appearance.invalidate();
+    this.maskChanged();
     if (this.highlighted && !this.filters.allows(this.highlighted)) this.clear();
   }
 
   restoreVisibility() {
     this.filters.restore();
-    this.appearance.invalidate();
+    this.maskChanged();
   }
   withUnfilteredModel<T>(work: () => T): T {
     try {
       return this.filters.withUnfilteredModel(work);
     } finally {
-      this.appearance.invalidate();
+      this.maskChanged();
     }
   }
 
@@ -120,33 +128,41 @@ export class InspectionSelection {
     return meshes;
   }
 
-  pick(
-    x: number, y: number, camera: T.PerspectiveCamera | T.OrthographicCamera, cut?: T.Plane | null,
-  ): InspectionPiece | null {
+  pick(x: number, y: number, camera: InspectionProjection, cut?: T.Plane | null): InspectionPiece | null {
     const meshes = this.meshes();
     camera.updateMatrixWorld();
+    return this.firstSurface(x, y, camera, meshes, cut)?.piece ?? null;
+  }
+
+  snap(pointer: SnapPointer, camera: InspectionProjection, cut?: T.Plane | null) {
+    const meshes = this.meshes();
+    camera.updateMatrixWorld();
+    return this.snapper.pick(pointer, camera, meshes,
+      (x, y) => this.firstSurface(x, y, camera, meshes, cut)?.hit ?? null, cut);
+  }
+
+  private firstSurface(x: number, y: number, camera: InspectionProjection, meshes: T.Mesh[], cut?: T.Plane | null) {
     this.ray.layers.mask = camera.layers.mask;
     this.ray.setFromCamera(this.ndc.set(x, y), camera);
-    for (const hit of this.ray.intersectObjects(meshes, false)) {
+    for (const hit of this.ray.intersectObjects<T.Mesh>(meshes, false)) {
       if (cut && cut.distanceToPoint(hit.point) < 0) continue;
-      const mesh = hit.object as T.Mesh;
+      const mesh = hit.object;
       const material = Array.isArray(mesh.material) ? mesh.material[hit.face?.materialIndex ?? 0] : mesh.material;
       const depth = -this.pointInView.copy(hit.point).applyMatrix4(camera.matrixWorldInverse).z;
-      if (!material?.visible || (material.transparent && material.opacity === 0) ||
-          depth < camera.near || depth > camera.far) continue;
+      if (!visibleMaterial(material) || depth < camera.near || depth > camera.far) continue;
       if (this.ifcOwners) {
         const owners = this.ifcOwners.get(mesh);
         const id = owners && hit.faceIndex != null
           ? ifcFaceOwner(owners, hit.faceIndex, triangleCount(mesh))
           : undefined;
         const piece = id !== undefined ? this.ifcPiece(id) : null;
-        if (piece && this.filters.allows(piece)) return piece;
+        if (piece && this.filters.allows(piece)) return { hit, piece };
       } else {
         const source = this.filters.sourceOf(mesh, hit.instanceId);
         const piece: InspectionPiece = {
           format: 'GLB', ...source, name: nameOf(source.mesh), slices: [source],
         };
-        if (this.filters.allows(piece)) return piece;
+        if (this.filters.allows(piece)) return { hit, piece };
       }
     }
     return null;
@@ -194,6 +210,7 @@ export class InspectionSelection {
     this.clear();
     this.appearance.dispose();
     this.filters.dispose();
+    this.snapper.invalidate();
     this.objects.removeFromParent();
     this.material.dispose();
   }

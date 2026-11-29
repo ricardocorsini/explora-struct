@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { ArrowLeft, BoxSelect, ChevronLeft, ChevronRight, Crosshair, Eye, EyeOff, Focus, FolderOpen, Layers, LoaderCircle, MapPin, Ruler, ScanLine, X } from 'lucide-react';
 import { IfcBrowser } from './IfcBrowser';
+import { MeasurementPanel } from './MeasurementPanel';
 import type { Game } from './game/game';
 import { inspectionPresets, type InspectionPreset } from './game/inspection-camera';
 import { sectionAxisLabels, sectionSteps, type SectionAxis } from './game/inspection-section';
@@ -172,6 +173,8 @@ export function InspectionPanel({ game, view, onPick }: { game: Game; view: View
   const perspective = view.inspectionPreset === 'perspective';
   const direct = view.inspectionEntry === 'model';
   const ifcIndex = view.inspectionIfcOpen ? view.inspectionIfc : null;
+  const measure = view.inspectionMeasure;
+  const showMeasure = measure.active || measure.results.length > 0;
   return (
     <>
       <header className="inspection-toolbar">
@@ -184,6 +187,11 @@ export function InspectionPanel({ game, view, onPick }: { game: Game; view: View
             </div>
           </div>
           <div className="inspection-actions">
+            <button type="button" data-pad aria-pressed={measure.active} disabled={!!view.busy}
+              aria-controls={showMeasure ? 'inspection-measure-panel' : undefined}
+              onClick={() => game.toggleInspectionMeasure()}>
+              <Ruler aria-hidden="true" /> Medir
+            </button>
             {view.inspectionIfc && (
               <button type="button" data-pad disabled={!!view.busy}
                 aria-expanded={view.inspectionIfcOpen}
@@ -264,8 +272,9 @@ export function InspectionPanel({ game, view, onPick }: { game: Game; view: View
         <StyleControls game={game} view={view} />
         <SectionControls game={game} view={view} />
       </header>
-      {(ifcIndex || view.inspectionPiece) && (
+      {(ifcIndex || view.inspectionPiece || showMeasure) && (
         <div className="inspection-sidebar">
+          {showMeasure && <MeasurementPanel game={game} state={measure} />}
           {ifcIndex && <IfcBrowser game={game} view={view} index={ifcIndex} />}
           {view.inspectionPiece && (
             <PieceCard
@@ -280,13 +289,17 @@ export function InspectionPanel({ game, view, onPick }: { game: Game; view: View
       <footer className="inspection-help">
         <span className="inspection-projection">{perspective ? 'Perspectiva' : 'Ortográfica'}</span>
         <span className="inspection-mouse">
-          {perspective ? 'Clique para selecionar · Arraste para orbitar · Botão direito para mover' : 'Clique para selecionar · Arraste para mover'}
+          {measure.active ? 'Clique para marcar · Arraste para mudar a vista' :
+            perspective ? 'Clique para selecionar · Arraste para orbitar · Botão direito para mover' : 'Clique para selecionar · Arraste para mover'}
           {' · Roda para zoom'}
         </span>
         <span className="inspection-touch">
-          {perspective ? 'Toque para selecionar · Arraste para orbitar · Pinça para zoom' : 'Toque para selecionar · Arraste para mover · Pinça para zoom'}
+          {measure.active ? 'Toque para marcar · Arraste para mudar a vista · Pinça para zoom' :
+            perspective ? 'Toque para selecionar · Arraste para orbitar · Pinça para zoom' : 'Toque para selecionar · Arraste para mover · Pinça para zoom'}
         </span>
-        <span className="inspection-escape"><kbd>Esc</kbd> {view.inspectionPiece ? 'Limpar seleção' : 'Voltar'}</span>
+        <span className="inspection-escape"><kbd>Esc</kbd> {measure.active
+          ? measure.step === 2 ? 'Cancelar marcação' : 'Sair da medição'
+          : view.inspectionPiece ? 'Limpar seleção' : 'Voltar'}</span>
       </footer>
     </>
   );

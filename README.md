@@ -59,6 +59,10 @@ Em um IFC, abra **Pavimentos IFC** para navegar pelas peças com geometria, agru
 
 Na barra **Visual**, **Arestas** realça os contornos e quinas sem mostrar as diagonais da malha. **Cores por classe IFC** dá uma cor consistente a cada classe e exibe a legenda. Peças sem classe usam cinza. **Transparência** permite regular a opacidade do modelo sem alterar o destaque da seleção. Troque entre os estilos mantendo filtros, seleção e corte. **Materiais originais** restaura a aparência do arquivo. Para conferir, filtre **Galeria → Lajes · IfcSlab** no **Pavilhão de Concreto**, selecione a laje e alterne os quatro estilos. Em GLB, use materiais originais, arestas ou transparência.
 
+Use **Medir** e marque dois pontos na geometria visível. A prévia indica **Vértice**, **Aresta** ou **Superfície**. A tolerância do encaixe é medida na tela e não muda com o zoom. O painel mostra distância 3D, distância horizontal e desnível do primeiro ponto ao segundo, em **m**, **cm** ou **mm**. **Esc** cancela uma marcação incompleta. O botão de lixeira remove a medida da lista e da vista. As medidas valem para a sessão de inspeção e não alteram o modelo.
+
+Para reproduzir, abra o **Pavilhão de Concreto** com a unidade declarada, selecione **Planta** e filtre **Galeria → Lajes · IfcSlab**. Marque os dois vértices de uma borda longa da laje para obter **12 m**, **1.200 cm** ou **12.000 mm**. O teste de navegação também importa um GLB em centímetros e mede a altura livre de **3 m** entre a aresta superior do piso e a inferior da viga na vista **Frontal**.
+
 Para experimentar, importe `public/modelos/pavilhao-de-concreto.ifc` e selecione uma viga e um pilar próximos. Depois importe `public/modelos/estacao-mare.glb` (gerado por `npm run modelo`) e selecione uma malha. Saia com **Voltar ao personagem/drone** ou, sem peça selecionada, com **Esc**. A exploração retoma do mesmo ponto, sem recarregar o cenário.
 
 ### Recorde do Desafio

@@ -6,7 +6,7 @@ import { ifcFaceOwner } from '../src/import/ifc-data.ts';
 import { InspectionSection } from '../src/game/inspection-section.ts';
 import { ifcStyleColor, inspectionOpacity } from '../src/game/inspection-styles.ts';
 
-let server, InspectionSelection;
+let server, InspectionSelection, measureLengths, formatMeasuredLength;
 before(async () => {
   server = await createServer({
     configFile: false,
@@ -15,6 +15,7 @@ before(async () => {
     server: { middlewareMode: true, hmr: false, watch: null, ws: false },
   });
   ({ InspectionSelection } = await server.ssrLoadModule('/src/game/inspection-selection.ts'));
+  ({ measureLengths, formatMeasuredLength } = await server.ssrLoadModule('/src/game/inspection-measure.ts'));
 });
 after(() => server?.close());
 
@@ -35,6 +36,85 @@ function pick(selector, x, y) {
   const point = new T.Vector3(x, y, 0).project(camera);
   return selector.pick(point.x, point.y, camera);
 }
+function screen(point, view = camera) {
+  view.updateMatrixWorld();
+  const pos = point.clone().project(view);
+  return { x: 500 * (pos.x + 1), y: 500 * (1 - pos.y), width: 1000, height: 1000, radius: 12 };
+}
+
+test('a distância, a projeção horizontal e o desnível usam metros e conservam o sinal', () => {
+  const a = new T.Vector3(10, -2, -6), b = new T.Vector3(13, 10, -2);
+  assert.deepEqual(measureLengths(a, b), { distance: 13, horizontal: 5, rise: 12 });
+  assert.deepEqual(measureLengths(b, a), { distance: 13, horizontal: 5, rise: -12 });
+  assert.equal(formatMeasuredLength(12, 'm'), '12 m');
+  assert.equal(formatMeasuredLength(12, 'cm'), '1.200 cm');
+  assert.equal(formatMeasuredLength(12, 'mm'), '12.000 mm');
+  assert.equal(formatMeasuredLength(-0.04, 'cm', true), '-4 cm');
+  assert.equal(formatMeasuredLength(0.04, 'cm', true), '+4 cm');
+  assert.equal(formatMeasuredLength(-0, 'm', true), '0 m');
+});
+
+test('o encaixe tem raio em pixels, favorece vértices e não oferece a diagonal da malha', (t) => {
+  const root = new T.Group();
+  root.add(new T.Mesh(new T.PlaneGeometry(4, 4), material()));
+  const selection = new InspectionSelection(root);
+  t.after(() => selection.dispose());
+  const view = camera.clone();
+  for (const zoom of [1, 2.5]) {
+    view.zoom = zoom;
+    view.updateProjectionMatrix();
+    const corner = screen(new T.Vector3(-2, 2, 0), view);
+    const vertex = selection.snap({ ...corner, x: corner.x - 6, y: corner.y - 6 }, view);
+    assert.equal(vertex?.kind, 'vertex');
+    assert.ok(vertex.point.distanceTo(new T.Vector3(-2, 2, 0)) < 1e-7);
+    const top = screen(new T.Vector3(0, 2, 0), view);
+    const edge = selection.snap({ ...top, y: top.y - 11 }, view);
+    assert.equal(edge?.kind, 'edge');
+    assert.ok(edge.point.distanceTo(new T.Vector3(0, 2, 0)) < 1e-7);
+    assert.equal(selection.snap({ ...top, y: top.y - 13 }, view), null);
+    assert.equal(selection.snap(screen(new T.Vector3(), view), view)?.kind, 'surface');
+  }
+});
+
+test('as arestas oclusas e as peças filtradas não são alvos de medição', (t) => {
+  const root = new T.Group();
+  const facade = new T.Mesh(new T.PlaneGeometry(8, 8), material());
+  facade.position.z = 2;
+  const inside = new T.Mesh(new T.PlaneGeometry(4, 4), material());
+  root.add(facade, inside);
+  const selection = new InspectionSelection(root, new Map([
+    [facade, Uint32Array.of(0, 11)], [inside, Uint32Array.of(0, 22)],
+  ]));
+  t.after(() => selection.dispose());
+  const corner = screen(new T.Vector3(2, 2, 0));
+  assert.equal(selection.snap(corner, camera)?.kind, 'surface');
+  const cut = new T.Plane(new T.Vector3(0, 0, -1), 1);
+  assert.equal(selection.snap(corner, camera, cut)?.kind, 'vertex');
+  selection.filterIfc(new Set([22]));
+  assert.equal(selection.snap(corner, camera)?.kind, 'vertex');
+  const across = new T.Plane(new T.Vector3(-1, 0, 0), 0);
+  assert.equal(selection.snap(corner, camera, across), null);
+  assert.equal(selection.snap(screen(new T.Vector3(0, 2, 0)), camera, across)?.kind, 'edge');
+  selection.filterIfc(new Set([11]));
+  assert.equal(selection.snap(corner, camera, cut), null);
+});
+
+test('o encaixe em perspectiva devolve a posição 3D correta sobre uma aresta oblíqua', (t) => {
+  const view = new T.PerspectiveCamera(45, 1, 0.01, 100);
+  view.position.set(0, 0, 10);
+  view.lookAt(0, 0, 0);
+  const root = new T.Group();
+  const panel = new T.Mesh(new T.PlaneGeometry(6, 4), material());
+  panel.rotation.y = 0.6;
+  root.add(panel);
+  root.updateMatrixWorld();
+  const selection = new InspectionSelection(root);
+  t.after(() => selection.dispose());
+  const target = panel.localToWorld(new T.Vector3(1.6, 2, 0));
+  const hit = selection.snap(screen(target, view), view);
+  assert.equal(hit?.kind, 'edge');
+  assert.ok(hit.point.distanceTo(target) < 1e-6);
+});
 
 test('a busca conserva as fronteiras entre intervalos e rejeita faces fora da malha', () => {
   const owners = Uint32Array.of(0, 11, 3, 22, 5, 11);
@@ -381,6 +461,8 @@ test('o GLB instanciado renderiza só os sobreviventes sem mudar matrizes ou ide
   scene.add(selection.objects);
   t.after(() => selection.dispose());
   assert.equal(pick(selection, 3, 0)?.instanceId, 0);
+  const corner = screen(new T.Vector3(3, 0.4, 0));
+  assert.equal(selection.snap(corner, camera)?.point.z, 1);
   selection.hide(pick(selection, 3, 0));
   assert.equal(mesh.count, 2);
   assert.equal(mesh.layers.mask, 0);
@@ -399,6 +481,7 @@ test('o GLB instanciado renderiza só os sobreviventes sem mudar matrizes ou ide
   const visible = pick(selection, 3, 0);
   assert.equal(visible?.mesh, mesh);
   assert.equal(visible?.instanceId, 1);
+  assert.equal(selection.snap(corner, camera)?.point.z, -1);
   assert.ok(selection.show(visible).min.z < 0);
   selection.setStyle('edges');
   selection.withAppearance(() => {
