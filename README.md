@@ -49,7 +49,9 @@ No menu, abra **Personagem** para ver o **Piloto de exploração** e a **Inspeto
 
 Em **Passeio**, inicie a exploração e aperte **I** ou abra **Inspecionar** no HUD ou no menu de pausa. A inspeção reutiliza o cenário carregado e congela a movimentação do personagem e do drone. Em **Perspectiva**, arraste com o botão esquerdo para orbitar e com o direito para mover o enquadramento. Use a roda para aproximar ou afastar. Em **Planta**, nas elevações e na **Isométrica**, o arraste move a vista sem alterar a projeção ortográfica. **Enquadrar modelo** recentra a vista atual.
 
-Para experimentar a inspeção em arquivos diferentes, importe `public/modelos/pavilhao-de-concreto.ifc` e `public/modelos/estacao-mare.glb` (gerado por `npm run modelo`). Alterne entre perspectiva e vistas técnicas. Saia com **Esc** ou **Voltar ao personagem/drone** para retomar do mesmo ponto, sem recarregar o cenário.
+Clique ou toque em uma peça para destacá-la e abrir a ficha. No IFC, a ficha mostra nome, classe, tipo, pavimento, GlobalId e os conjuntos de propriedades e quantidades associados no arquivo. No GLB, mostra a malha atingida e seu nome, se houver. Use **Enquadrar peça** para aproximá-la. **Esc**, o botão de limpar ou um clique no vazio tiram a seleção sem alterar o modelo.
+
+Para experimentar, importe `public/modelos/pavilhao-de-concreto.ifc` e selecione uma viga e um pilar próximos. Depois importe `public/modelos/estacao-mare.glb` (gerado por `npm run modelo`) e selecione uma malha. Saia com **Voltar ao personagem/drone** ou, sem peça selecionada, com **Esc**. A exploração retoma do mesmo ponto, sem recarregar o cenário.
 
 ### Recorde do Desafio
 

@@ -3,11 +3,16 @@ import type { Attempt } from './attempts';
 import type { RecordResult } from './records';
 import type { ImportInfo } from '../import/units';
 import type { InspectionPreset } from './inspection-camera';
+import type { IfcPieceDetails } from '../import/ifc-data';
 export type Phase =
   'pilots' | 'import' | 'loading' | 'menu' | 'playing' | 'paused' | 'inspecting' | 'won' | 'lost' | 'placing' | 'fatal';
 export type Mode = 'game' | 'tour';
 export type CutSize = 'drone' | 'pilot';
 export type Tool = 'pulse' | 'cutter';
+export type InspectionPieceView =
+  | { format: 'GLB'; name: string | null; instanceId?: number }
+  | ({ format: 'IFC'; expressId: number } &
+    ({ status: 'loading' | 'unavailable' } | { status: 'ready'; details: IfcPieceDetails }));
 export interface View {
   pilot: PilotId;
   previewPilot: PilotId;
@@ -18,7 +23,7 @@ export interface View {
   importInfo: ImportInfo | null;
   mode: Mode;
   inspectionPreset: InspectionPreset;
-  inspectionHasSelection: boolean;
+  inspectionPiece: InspectionPieceView | null;
   model: string;
   original: boolean;
   complete: number;
@@ -57,7 +62,7 @@ export const initialView: View = {
   importInfo: null,
   mode: 'game',
   inspectionPreset: 'perspective',
-  inspectionHasSelection: false,
+  inspectionPiece: null,
   model: 'Estação Maré',
   original: true,
   complete: 0,

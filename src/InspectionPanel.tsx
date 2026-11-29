@@ -1,9 +1,69 @@
-import { ArrowLeft, Focus, ScanLine } from 'lucide-react';
+import { ArrowLeft, Focus, ScanLine, X } from 'lucide-react';
 import type { Game } from './game/game';
 import { inspectionPresets, type InspectionPreset } from './game/inspection-camera';
-import type { View } from './game/types';
+import type { InspectionPieceView, View } from './game/types';
 
 const presets = Object.keys(inspectionPresets) as InspectionPreset[];
+const missing = 'Não informado';
+
+function PieceCard({ piece, clear }: { piece: InspectionPieceView; clear: () => void }) {
+  const details = piece.format === 'IFC' && piece.status === 'ready' ? piece.details : null;
+  const name = piece.format === 'GLB' ? piece.name ?? 'Malha sem nome' : details?.name ?? 'Elemento #' + piece.expressId;
+  return (
+    <aside className="inspection-piece" aria-label="Ficha da peça">
+      <div className="piece-heading">
+        <div>
+          <span className="micro">{piece.format} · Peça selecionada</span>
+          <h3>{name}</h3>
+        </div>
+        <button type="button" data-pad aria-label="Limpar seleção" title="Limpar seleção (Esc)" onClick={clear}>
+          <X aria-hidden="true" />
+        </button>
+      </div>
+      {piece.format === 'GLB' ? (
+        <dl className="piece-fields">
+          <div><dt>Nome</dt><dd>{piece.name ?? missing}</dd></div>
+          {piece.instanceId !== undefined && <div><dt>Instância</dt><dd>{piece.instanceId + 1}</dd></div>}
+        </dl>
+      ) : (
+        <>
+          <dl className="piece-fields">
+            <div><dt>Express ID</dt><dd>#{piece.expressId}</dd></div>
+            {details && (
+              <>
+                <div><dt>Nome</dt><dd>{details.name ?? missing}</dd></div>
+                <div><dt>Classe</dt><dd>{details.ifcClass ?? missing}</dd></div>
+                <div><dt>Tipo</dt><dd>{details.elementType ?? missing}</dd></div>
+                <div><dt>Pavimento</dt><dd>{details.storey ?? missing}</dd></div>
+                <div><dt>GlobalId</dt><dd className="piece-guid">{details.globalId ?? missing}</dd></div>
+              </>
+            )}
+          </dl>
+          {piece.status === 'loading' && <p className="piece-note" role="status">Carregando dados IFC…</p>}
+          {piece.status === 'unavailable' && (
+            <p className="piece-note" role="status">Não foi possível consultar a ficha. O destaque continua disponível.</p>
+          )}
+          {details && (
+            <section className="piece-properties" aria-label="Propriedades e quantidades">
+              <h4>Propriedades e quantidades</h4>
+              {details.groups.length === 0 && <p className="piece-note">Nenhum conjunto de propriedades informado.</p>}
+              {details.groups.map((group, i) => (
+                <details key={i} open={i === 0}>
+                  <summary>{group.name}</summary>
+                  <dl className="piece-fields">
+                    {group.fields.map((field, j) => (
+                      <div key={j}><dt>{field.name}</dt><dd>{field.value}</dd></div>
+                    ))}
+                  </dl>
+                </details>
+              ))}
+            </section>
+          )}
+        </>
+      )}
+    </aside>
+  );
+}
 
 export function InspectionPanel({ game, view }: { game: Game; view: View }) {
   const perspective = view.inspectionPreset === 'perspective';
@@ -22,7 +82,7 @@ export function InspectionPanel({ game, view }: { game: Game; view: View }) {
             <button type="button" data-pad data-default onClick={() => game.frameInspection()}>
               <Focus aria-hidden="true" /> Enquadrar modelo
             </button>
-            {view.inspectionHasSelection && (
+            {view.inspectionPiece && (
               <button type="button" data-pad onClick={() => game.frameInspection(true)}>
                 <Focus aria-hidden="true" /> Enquadrar peça
               </button>
@@ -47,16 +107,23 @@ export function InspectionPanel({ game, view }: { game: Game; view: View }) {
           ))}
         </div>
       </header>
+      {view.inspectionPiece && (
+        <PieceCard
+          key={view.inspectionPiece.format === 'IFC' ? view.inspectionPiece.expressId : 'GLB'}
+          piece={view.inspectionPiece}
+          clear={() => game.clearInspectionSelection()}
+        />
+      )}
       <footer className="inspection-help">
         <span className="inspection-projection">{perspective ? 'Perspectiva' : 'Ortográfica'}</span>
         <span className="inspection-mouse">
-          {perspective ? 'Arraste para orbitar · Botão direito para mover' : 'Arraste para mover'}
+          {perspective ? 'Clique para selecionar · Arraste para orbitar · Botão direito para mover' : 'Clique para selecionar · Arraste para mover'}
           {' · Roda para zoom'}
         </span>
         <span className="inspection-touch">
-          {perspective ? 'Um dedo orbita · Dois dedos movem ou aproximam' : 'Arraste para mover · Pinça para zoom'}
+          {perspective ? 'Toque para selecionar · Arraste para orbitar · Pinça para zoom' : 'Toque para selecionar · Arraste para mover · Pinça para zoom'}
         </span>
-        <span className="inspection-escape"><kbd>Esc</kbd> Voltar</span>
+        <span className="inspection-escape"><kbd>Esc</kbd> {view.inspectionPiece ? 'Limpar seleção' : 'Voltar'}</span>
       </footer>
     </>
   );

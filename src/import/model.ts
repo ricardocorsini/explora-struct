@@ -4,7 +4,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as T from 'three';
 import { releaseObject } from '../game/art';
 import { MAX_BYTES, modelFormat, type ImportInfo } from './units';
-import type { IfcMessage } from './ifc-data';
+import type { IfcMessage, IfcPieceDetails, IfcRequest } from './ifc-data';
 import { modelFingerprint } from './fingerprint';
 
 const draco = new DRACOLoader()
@@ -50,11 +50,14 @@ export interface PreparedModel {
   bounds: T.Box3;
   info: ImportInfo;
   original: boolean;
+  ifcFaceOwners?: ReadonlyMap<T.Mesh, Uint32Array>;
 }
+const createIfcWorker = () => new Worker(new URL('./ifc.worker.ts', import.meta.url), { type: 'module' });
+
 function readIfc(file: File, signal: AbortSignal, progress: (text: string) => void) {
   return new Promise<Extract<IfcMessage, { type: 'ready' }>>((resolve, reject) => {
     signal.throwIfAborted();
-    const worker = new Worker(new URL('./ifc.worker.ts', import.meta.url), { type: 'module' });
+    const worker = createIfcWorker();
     const stop = () => {
       worker.terminate();
       signal.removeEventListener('abort', abort);
@@ -69,6 +72,7 @@ function readIfc(file: File, signal: AbortSignal, progress: (text: string) => vo
         progress(data.text);
         return;
       }
+      if (data.type !== 'error' && data.type !== 'ready') return;
       stop();
       if (data.type === 'error') reject(Error(data.message));
       else resolve(data);
@@ -81,8 +85,61 @@ function readIfc(file: File, signal: AbortSignal, progress: (text: string) => vo
         ),
       );
     };
-    worker.postMessage(file);
+    worker.postMessage({ type: 'geometry', file } satisfies IfcRequest);
   });
+}
+
+interface DetailRequest {
+  promise: Promise<IfcPieceDetails>;
+  resolve: (details: IfcPieceDetails) => void;
+  reject: (error: Error) => void;
+}
+export class IfcDetailsReader {
+  private readonly worker = createIfcWorker();
+  private readonly results = new Map<number, IfcPieceDetails>();
+  private readonly requests = new Map<number, DetailRequest>();
+  private closed = false;
+  constructor(private file?: File) {
+    this.worker.onmessage = ({ data }: { data: IfcMessage }) => {
+      if (data.type === 'details') {
+        const id = data.details.expressId;
+        this.results.set(id, data.details);
+        this.requests.get(id)?.resolve(data.details);
+        this.requests.delete(id);
+      } else if (data.type === 'details-error') {
+        this.requests.get(data.expressId)?.reject(Error(data.message));
+        this.requests.delete(data.expressId);
+      }
+    };
+    this.worker.onerror = this.worker.onmessageerror = () => this.dispose();
+  }
+  get(expressId: number) {
+    if (this.closed) return Promise.reject(Error('A consulta do IFC foi interrompida.'));
+    const cached = this.results.get(expressId);
+    if (cached) return Promise.resolve(cached);
+    const reading = this.requests.get(expressId);
+    if (reading) return reading.promise;
+    let resolve!: DetailRequest['resolve'], reject!: DetailRequest['reject'];
+    const promise = new Promise<IfcPieceDetails>((done, fail) => { resolve = done; reject = fail; });
+    this.requests.set(expressId, { promise, resolve, reject });
+    try {
+      this.worker.postMessage({ type: 'details', file: this.file, expressId } satisfies IfcRequest);
+      this.file = undefined;
+    } catch (err) {
+      this.requests.delete(expressId);
+      reject(err instanceof Error ? err : Error('Não foi possível consultar a peça IFC.'));
+    }
+    return promise;
+  }
+  dispose() {
+    if (this.closed) return;
+    this.closed = true;
+    this.worker.terminate();
+    for (const request of this.requests.values()) request.reject(Error('A consulta do IFC foi interrompida.'));
+    this.file = undefined;
+    this.requests.clear();
+    this.results.clear();
+  }
 }
 export async function prepareModel(
   file: File | undefined,
@@ -94,6 +151,7 @@ export async function prepareModel(
   if (file && file.size > MAX_BYTES)
     throw Error('O limite por arquivo é de 64 MiB. Exporte uma parte menor da estrutura.');
   let content: T.Group | undefined, modelId: string;
+  let ifcFaceOwners: Map<T.Mesh, Uint32Array> | undefined;
   const info: ImportInfo = { filename, format, declared: null, dimensions: null, choice: null };
   try {
     if (format === 'IFC' && file) {
@@ -103,6 +161,7 @@ export async function prepareModel(
       info.declared = data.unit;
       info.choice = data.unit ? 'file' : null;
       content = new T.Group();
+      ifcFaceOwners = new Map();
       for (const part of data.batches) {
         const geo = new T.BufferGeometry();
         geo.setAttribute('position', new T.BufferAttribute(part.positions, 3));
@@ -121,6 +180,7 @@ export async function prepareModel(
         const mesh = new T.Mesh(geo, material);
         mesh.userData.structural = part.structural;
         mesh.userData.recortavel = part.cuttable;
+        ifcFaceOwners.set(mesh, part.faceOwners);
         content.add(mesh);
       }
     } else {
@@ -146,7 +206,7 @@ export async function prepareModel(
     if (bounds.isEmpty() || !Number.isFinite(size.length()))
       throw Error('O arquivo não tem uma geometria 3D com dimensões válidas.');
     info.dimensions = [size.x, size.z, size.y];
-    return { content, bounds, info, original: !file, sourceFile: file, modelId };
+    return { content, bounds, info, original: !file, sourceFile: file, modelId, ifcFaceOwners };
   } catch (err) {
     if (content) releaseObject(content);
     throw err;

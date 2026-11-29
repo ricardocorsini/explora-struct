@@ -8,7 +8,7 @@ import { Player } from './player';
 import { Mission, scanElevation } from './mission';
 import { AudioFX } from './audio';
 import { buildLevel, initEngines, FIXED, safeFloor, setLevelSpawn, type Level } from './level';
-import { prepareModel, disposeDecoders, type PreparedModel } from '../import/model';
+import { prepareModel, disposeDecoders, IfcDetailsReader, type PreparedModel } from '../import/model';
 import { metresPerUnit, modelFormat, type UnitChoice } from '../import/units';
 import { initialView, type Mode, type View } from './types';
 import { AttemptClock, ChallengeRecords, courseKey } from './records';
@@ -16,6 +16,7 @@ import { PilotStudio } from './pilot-studio';
 import { readPilot, type PilotId } from './pilots';
 import { releaseObject } from './art';
 import { InspectionCamera, type InspectionPreset } from './inspection-camera';
+import { InspectionSelection } from './inspection-selection';
 
 export class Game {
   private view: View = { ...initialView };
@@ -24,7 +25,10 @@ export class Game {
   private camera = new T.PerspectiveCamera(44, 1, 0.055, 1100);
   private inspection: InspectionCamera;
   private inspectionActors?: { pilot: boolean; drone: boolean };
-  private inspectionSelection?: T.Box3;
+  private inspectionSelection?: InspectionSelection;
+  private inspectionBounds?: T.Box3;
+  private inspectionDetails?: IfcDetailsReader;
+  private inspectionVersion = 0;
   private input: Input;
   private audio = new AudioFX();
   private ring = previewRing();
@@ -128,6 +132,7 @@ export class Game {
       pause: () => this.pause(),
       back: () => this.back(),
       inspect: () => this.startInspection(),
+      pick: (x, y) => void this.pickInspection(x, y),
       confirm: (x, y) => this.place(x, y),
       connected: (v) => this.patch({ pad: v }),
       lock: (v) => this.patch({ locked: v }),
@@ -538,6 +543,8 @@ export class Game {
       return false;
     this.runClock.stop();
     this.inspection.open(level.box);
+    this.inspectionSelection = new InspectionSelection(level.inspectionRoot, level.ifcFaceOwners);
+    this.stage.scene.add(this.inspectionSelection.highlight);
     const { root, scout } = player.actor;
     this.inspectionActors = { pilot: root.visible, drone: scout.root.visible };
     root.visible = scout.root.visible = false;
@@ -546,7 +553,7 @@ export class Game {
     this.patch({
       phase: 'inspecting',
       inspectionPreset: this.inspection.preset,
-      inspectionHasSelection: false,
+      inspectionPiece: null,
       aim: false,
       target: false,
       hint: '',
@@ -560,15 +567,49 @@ export class Game {
     this.inspection.setPreset(preset);
     this.patch({ inspectionPreset: this.inspection.preset });
   }
-  // O selecionador pode fornecer os limites da peça em coordenadas de mundo.
-  setInspectionSelectionBounds(bounds?: T.Box3) {
-    if (this.view.phase !== 'inspecting') return;
-    this.inspectionSelection = bounds && !bounds.isEmpty() ? bounds.clone() : undefined;
-    this.patch({ inspectionHasSelection: !!this.inspectionSelection });
+  private async pickInspection(x: number, y: number) {
+    const selection = this.inspectionSelection;
+    if (this.view.phase !== 'inspecting' || !selection) return;
+    const piece = selection.pick(x, y, this.inspection.camera);
+    if (!piece) {
+      this.clearInspectionSelection();
+      return;
+    }
+    const selected = this.view.inspectionPiece;
+    if (piece.format === 'IFC' && selected?.format === 'IFC' &&
+        piece.expressId === selected.expressId && selected.status !== 'unavailable') return;
+    const version = ++this.inspectionVersion;
+    const bounds = selection.show(piece);
+    if (bounds.isEmpty()) {
+      this.clearInspectionSelection();
+      return;
+    }
+    this.inspectionBounds = bounds;
+    if (piece.format === 'GLB') {
+      this.patch({ inspectionPiece: { format: 'GLB', name: piece.name, instanceId: piece.instanceId } });
+      return;
+    }
+    const key = { format: 'IFC' as const, expressId: piece.expressId };
+    this.patch({ inspectionPiece: { ...key, status: 'loading' } });
+    try {
+      if (!this.sourceFile) throw Error('O arquivo IFC não está disponível.');
+      const details = await (this.inspectionDetails ??= new IfcDetailsReader(this.sourceFile)).get(piece.expressId);
+      if (version === this.inspectionVersion)
+        this.patch({ inspectionPiece: { ...key, status: 'ready', details } });
+    } catch {
+      if (version === this.inspectionVersion)
+        this.patch({ inspectionPiece: { ...key, status: 'unavailable' } });
+    }
+  }
+  clearInspectionSelection() {
+    this.inspectionVersion++;
+    this.inspectionSelection?.clear();
+    this.inspectionBounds = undefined;
+    this.patch({ inspectionPiece: null });
   }
   frameInspection(selection = false) {
-    if (this.view.phase !== 'inspecting' || (selection && !this.inspectionSelection)) return;
-    this.inspection.fit(selection ? this.inspectionSelection : undefined);
+    if (this.view.phase !== 'inspecting' || (selection && !this.inspectionBounds)) return;
+    this.inspection.fit(selection ? this.inspectionBounds : undefined);
   }
   leaveInspection() {
     if (this.view.phase !== 'inspecting') return;
@@ -579,7 +620,10 @@ export class Game {
     const original = this.inspectionActors;
     if (!original) return;
     this.inspection.close();
-    this.inspectionActors = this.inspectionSelection = undefined;
+    this.clearInspectionSelection();
+    this.inspectionSelection?.dispose();
+    this.inspectionDetails?.dispose();
+    this.inspectionActors = this.inspectionSelection = this.inspectionDetails = undefined;
     this.stage.setInspection(false);
     if (this.player) {
       this.player.actor.root.visible = original.pilot;
@@ -615,7 +659,10 @@ export class Game {
     }
     if (this.view.phase === 'playing') this.pause();
     else if (this.view.phase === 'paused') this.resume();
-    else if (this.view.phase === 'inspecting') this.leaveInspection();
+    else if (this.view.phase === 'inspecting') {
+      if (this.view.inspectionPiece) this.clearInspectionSelection();
+      else this.leaveInspection();
+    }
     else if (this.view.phase === 'placing' || this.view.phase === 'won' || this.view.phase === 'lost')
       this.menu();
   }
