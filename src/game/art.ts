@@ -141,6 +141,7 @@ interface AvatarMotion {
   dash: number;
   brake: number;
   landing: number;
+  climb: number | null;
 }
 
 export function avatar() {
@@ -220,6 +221,7 @@ export function avatar() {
     },
     resetPose() {
       stride = lift = 0;
+      tool.visible = true;
       hips.rotation.set(0, 0, 0);
       body.rotation.set(0, 0, 0);
       for (const leg of legs) {
@@ -234,6 +236,24 @@ export function avatar() {
       const swingForward = forward / Math.max(4, speed);
       const swingSide = side / Math.max(4, speed);
       const follow = (value: number, target: number) => T.MathUtils.damp(value, target, 20, dt);
+      tool.visible = motion.climb == null;
+      if (motion.climb != null) {
+        const t = motion.climb;
+        const rise = T.MathUtils.smoothstep(t, 0, 0.6);
+        const over = T.MathUtils.smoothstep(t, 0.6, 1);
+        const tuck = Math.sin(t * Math.PI);
+        hips.position.y = body.position.y = 0.74 - 0.18 * tuck;
+        hips.rotation.y = body.rotation.z = 0;
+        body.rotation.x = 0.22 * tuck;
+        for (const [i, { shoulder, elbow }] of arms.entries()) {
+          // Empurra a borda com as mãos enquanto os ombros passam acima dela.
+          shoulder.rotation.x = -2.2 + 2.17 * rise - 0.2 * over;
+          elbow.rotation.x = -0.32 - 0.78 * Math.sin(rise * Math.PI);
+          legs[i].hip.rotation.set(-0.24 - tuck * (i ? 0.7 : 1.28), 0, 0);
+          legs[i].knee.rotation.x = 0.43 + 1.05 * tuck;
+        }
+        return;
+      }
       stride += Math.min(speed, 8) * dt * 2.15;
       lift = follow(lift, aimPitch === null ? 0 : 1);
       const walk = Math.sin(stride);

@@ -25,7 +25,9 @@ function arena(t, boxes = [[0, -0.2, 0, 24, 0.4, 32]]) {
   const vertices = [],
     indices = [];
   for (const [x, y, z, w, h, d] of boxes) {
-    const geometry = new T.BoxGeometry(w, h, d).translate(x, y, z);
+    const geometry = (
+      h === 0 ? new T.PlaneGeometry(w, d).rotateX(-Math.PI / 2) : new T.BoxGeometry(w, h, d)
+    ).translate(x, y, z);
     const base = vertices.length / 3;
     for (const i of geometry.index.array) indices.push(base + i);
     vertices.push(...geometry.attributes.position.array);
@@ -64,7 +66,7 @@ function arena(t, boxes = [[0, -0.2, 0, 24, 0.4, 32]]) {
     player.look(input, dt);
     for (let i = 0; i < 60 / fps; i++) player.step(tick, input);
     player.frame(camera, 1, dt, time);
-    const target = mission.aim(camera, player, input.fire);
+    const target = !player.ledgeState && mission.aim(camera, player, input.fire);
     mission.frame(time, dt);
     time += dt;
     return target;
@@ -225,4 +227,117 @@ test('a passada lateral muda de lado enquanto o tronco continua voltado para a m
     assert.ok(Math.abs(player.heading - Math.PI) < 0.001);
     assert.ok(range > 0.22);
   }
+});
+
+const slab = [0, 2.85, -3, 8, 0.3, 6]; // topo em y = 3, borda em z = 0
+
+function approach(t, boxes = [slab], spawn = [0, 1.64, 0.48]) {
+  const fixture = arena(t, boxes);
+  fixture.player.checkpoint.set(...spawn);
+  fixture.player.reset(true);
+  return fixture;
+}
+
+for (const fps of [30, 60]) {
+  test('pendura com as duas mãos e só sobe com um segundo comando a ' + fps + ' fps', (t) => {
+    const { player, frame, cues } = approach(t);
+    for (let i = 0; i < fps / 2; i++) frame({ moveZ: 1, jumpHeld: true }, fps);
+    assert.equal(player.ledgeState, 'hanging');
+    assert.equal(cues.filter(([cue]) => cue === 'grab').length, 1);
+    assert.equal(player.actor.muzzle.parent.visible, false);
+    const hang = player.feet.clone();
+    assert.ok(Math.abs(hang.z - 0.335) < 0.02 && Math.abs(hang.y - 1.54) < 0.02);
+    for (let i = 0; i < fps; i++) frame({ aim: true, fire: true, dash: i === 0 }, fps);
+    assert.equal(player.ledgeState, 'hanging');
+    assert.equal(player.weaponRaised, false);
+    assert.ok(player.feet.distanceTo(hang) < 0.001);
+    frame({ jump: true, jumpHeld: true }, fps);
+    assert.equal(player.ledgeState, 'climbing');
+    for (let i = 0; i < fps; i++) {
+      frame({ jumpHeld: true }, fps);
+      if (player.feet.y < 3) assert.ok(player.feet.z > 0.29);
+    }
+    assert.equal(player.ledgeState, null);
+    assert.ok(player.grounded && player.feet.y > 3 && player.feet.z < -0.4);
+    assert.equal(player.actor.muzzle.parent.visible, true);
+  });
+}
+
+test('soltar a laje afasta o piloto e retoma a queda; reiniciar limpa a pegada', (t) => {
+  const { player, frame } = approach(t);
+  for (let i = 0; i < 10; i++) frame({ moveZ: 1 });
+  assert.equal(player.ledgeState, 'hanging');
+  const start = player.feet.clone();
+  frame({ moveZ: -1 });
+  assert.equal(player.ledgeState, null);
+  for (let i = 0; i < 10; i++) frame({ moveZ: 1 });
+  assert.ok(player.feet.y < start.y - 0.3 && !player.ledgeState);
+  player.reset(true);
+  for (let i = 0; i < 10; i++) frame({ moveZ: 1 });
+  assert.equal(player.ledgeState, 'hanging');
+  player.reset(true);
+  assert.equal(player.ledgeState, null);
+  frame();
+  assert.equal(player.actor.muzzle.parent.visible, true);
+});
+
+test('passar ao lado, afastar-se ou cair fora de alcance não prende o personagem', (t) => {
+  const { player, frame, cues } = approach(t);
+  for (const [spawn, movement] of [
+    [[0, 1.64, 0.48], { moveX: 1 }],
+    [[0, 1.64, 0.48], { moveZ: -1 }],
+    [[0, 1.64, 0.48], {}],
+    [[0, 1.64, 2.2], { moveZ: 1 }],
+    [[0, 1.0, 0.43], { moveZ: 1 }],
+    [[0, 3.04, -0.6], { moveZ: -1, run: true }],
+  ]) {
+    player.checkpoint.set(...spawn);
+    player.reset(true);
+    for (let i = 0; i < 65; i++) frame(movement);
+    assert.ok(player.feet.y < 1 && !player.ledgeState, JSON.stringify([spawn, movement]));
+  }
+  assert.ok(!cues.some(([cue]) => cue === 'grab'));
+});
+
+for (const [reason, boxes] of [
+  ['pilar estreito', [[0, 1.5, -0.3, 0.6, 3, 0.6]]],
+  ['parapeito sem profundidade', [[0, 2.85, -0.09, 8, 0.3, 0.18]]],
+  ['teto sobre a chegada', [slab, [0, 4.24, -2, 8, 0.2, 4]]],
+  ['viga no caminho da subida', [slab, [0, 3.85, 0.42, 8, 0.12, 0.2]]],
+])
+  test('rejeita a pegada em ' + reason, (t) => {
+    const { player, frame, cues } = approach(t, boxes);
+    for (let i = 0; i < 60; i++) frame({ moveZ: 1 });
+    assert.ok(!cues.some(([cue]) => cue === 'grab') && player.feet.y < 1);
+  });
+
+test('uma laje de face única aceita aproximação oblíqua e alinha o personagem à borda', (t) => {
+  const { player, frame } = approach(t, [[0, 3, -3, 8, 0, 6]]);
+  player.yaw = Math.PI / 6;
+  for (let i = 0; i < 22; i++) frame({ moveZ: 1 });
+  assert.equal(player.ledgeState, 'hanging');
+  assert.ok(Math.cos(player.heading) < -0.995);
+  frame({ lookX: Math.PI / 2 });
+  frame({ moveX: 1 });
+  assert.equal(player.ledgeState, null, 'O direcional de soltura acompanha a câmera');
+});
+
+test('o mesmo vão permite pousar, agarrar ou cair conforme a trajetória do salto', (t) => {
+  const { player, frame } = approach(t, [slab, [0, 2.85, 5.6, 8, 0.3, 8]], [0, 3.03, 3.05]);
+  function jump(holdTicks, stopAt) {
+    player.reset(true);
+    for (let i = 0; i < 12; i++) frame();
+    let forward = true;
+    for (let i = 0; i < 100; i++) {
+      if (player.feet.z <= stopAt) forward = false;
+      frame({ jump: i === 0, jumpHeld: i < holdTicks, moveZ: Number(forward), run: forward });
+      if (player.ledgeState) return 'pendurado';
+      if (player.grounded && player.feet.z < 0) return 'pouso';
+      if (player.feet.y < 1) return 'queda';
+    }
+    assert.fail('O salto não chegou a um desfecho');
+  }
+  assert.equal(jump(17, -Infinity), 'pouso');
+  assert.equal(jump(1, -Infinity), 'pendurado');
+  assert.equal(jump(1, 0.99), 'queda');
 });

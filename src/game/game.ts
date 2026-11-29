@@ -400,6 +400,7 @@ export class Game {
     this.prior = performance.now();
     this.patch({
       phase: 'playing',
+      ledge: this.player?.ledgeState ?? null,
       flying: this.player?.scout.active ?? false,
       aim: false,
       target: false,
@@ -668,11 +669,11 @@ export class Game {
       const drone = player.scout;
       if (this.input.toggleDrone) {
         this.input.toggleDrone = false;
-        if (!mission.complete) this.toggleFlight(player);
+        if (!mission.complete && !player.ledgeState) this.toggleFlight(player);
       }
       const selection = this.input.selectTool;
       this.input.selectTool = null;
-      if (selection && !drone.active) {
+      if (selection && !drone.active && !player.ledgeState) {
         this.cancelCut();
         this.input.handOver();
         player.setSight(null);
@@ -686,8 +687,13 @@ export class Game {
       const deathY = level.original ? -3.3 : level.box.min.y - 2.2;
       while (this.debt >= FIXED) {
         if (drone.active) drone.step(FIXED, this.input);
+        const holding = !!player.ledgeState;
         player.step(FIXED, drone.active ? undefined : this.input);
         if (game && !mission.complete) mission.step(FIXED, player);
+        if (holding !== !!player.ledgeState) {
+          this.cancelCut();
+          this.input.handOver();
+        }
         if (player.feet.y < deathY) {
           this.cancelCut();
           this.input.handOver();
@@ -710,7 +716,7 @@ export class Game {
       } else player.frame(this.camera, this.debt / FIXED, dt, this.elapsed);
       this.audio.thruster(drone.active && drone.thrusting);
       let target = false;
-      if (!drone.active && !mission.complete && player.armed) {
+      if (!drone.active && !player.ledgeState && !mission.complete && player.armed) {
         target = this.view.tool === 'cutter'
           ? this.aimCutter(level, player, now)
           : mission.aim(this.camera, player, this.input.fire);
@@ -720,6 +726,7 @@ export class Game {
         hearts: mission.hearts,
         complete: mission.count,
         seconds: Math.floor(this.elapsed),
+        ledge: player.ledgeState,
         aim: !drone.active && player.aiming,
         flightHeight: drone.active ? Math.round(drone.relativeHeight * 10) / 10 : 0,
         flightState: drone.thrusting ? 'thrust' : drone.grounded ? 'landed' : 'coast',

@@ -163,6 +163,7 @@ export class Mission {
         this.revive(player);
         this.tell('Energia restaurada no ponto de retorno.');
       } else {
+        player.releaseLedge();
         player.velocity.addScaledVector(dir, 5.4);
         this.tell(
           piloting

@@ -37,6 +37,9 @@ const controls = [
   ['Correr', 'Shift + movimento', 'Analógico até o fim ou L3'],
   ['Câmera', 'Mouse ou setas', 'Analógico direito'],
   ['Saltar mais alto', 'Segurar Espaço', 'Segurar ✕'],
+  ['Agarrar uma borda no ar', 'Avançar em direção à borda', 'Mover em direção à borda'],
+  ['Subir quando pendurado', 'Apertar Espaço de novo', 'Apertar ✕ de novo'],
+  ['Soltar a borda', 'Mover para longe da laje', 'Analógico para longe da laje'],
   ['Impulso direcional', 'WASD + E', 'Analógico esquerdo + □'],
   ['Pilotar / recolher drone', 'V', '△'],
   ['Propulsor do drone', 'Segurar Espaço', 'Segurar ✕ ou R1'],
@@ -355,7 +358,7 @@ function App() {
               </button>
             </div>
           </div>
-          {!v.flying && (
+          {!v.flying && !v.ledge && (
             <div className="hud-tool">
               <span className="micro">
                 {v.tool === 'cutter' ? 'Emissor de recorte' : v.tool === 'pulse' ? 'Emissor de pulso' : 'Equipamento'}
@@ -368,7 +371,7 @@ function App() {
               ) : <strong>{v.pad ? '→' : '2'} · Equipar recorte</strong>}
             </div>
           )}
-          {v.tool && !v.flying && (
+          {v.tool && !v.flying && !v.ledge && (
             <div className={'crosshair ' + (v.aim ? 'aim ' : '') + (v.target ? 'target' : '')}>
               <i />
               <i />
@@ -377,7 +380,17 @@ function App() {
               <b />
             </div>
           )}
-          <div className="hud-foot">
+          {v.ledge ? (
+            <div className="hud-foot" role="status">
+              {v.ledge === 'climbing' ? <span>Subindo na laje…</span> : (
+                <>
+                  <strong>Pendurado na borda</strong>
+                  <span><kbd>{v.pad ? '✕' : 'ESPAÇO'}</kbd> Subir</span>
+                  <span>{v.pad ? 'Analógico' : 'WASD'} para longe da laje · Soltar</span>
+                </>
+              )}
+            </div>
+          ) : <div className="hud-foot">
             <span>
               <kbd>{v.pad ? (v.flying ? '✕ / R1' : '✕') : 'ESPAÇO'}</kbd>{' '}
               {v.flying ? 'Segurar para subir' : 'Saltar'}
@@ -406,7 +419,7 @@ function App() {
                 <Mouse size={13} /> Clique no cenário para capturar o mouse
               </span>
             )}
-          </div>
+          </div>}
         </>
       )}
       {v.phase === 'placing' && (

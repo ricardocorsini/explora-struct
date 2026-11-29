@@ -58,6 +58,8 @@ O dano pode chegar a **60%** em ambos os modos. Acima desse valor, o cronômetro
 | Correr | Shift + movimento | Analógico até o fim ou L3 + movimento |
 | Olhar | Mouse ou setas | Analógico direito |
 | Saltar | Espaço | ✕ |
+| Subir quando pendurado na borda | Apertar Espaço de novo | Apertar ✕ de novo |
+| Soltar a borda | Mover para longe da laje | Analógico para longe da laje |
 | Dar impulso na direção do movimento | E + WASD | □ + analógico esquerdo |
 | Pilotar ou recolher o drone | V | △ (Y no Xbox) |
 | Acionar o propulsor do drone | Segurar Espaço | Segurar ✕ ou R1 (A ou RB no Xbox) |
@@ -72,6 +74,8 @@ No Desafio, a câmera fica sobre o ombro direito e deixa o personagem à esquerd
 Com a mira levantada, o tronco acompanha o ponto visado e as pernas seguem a direção do movimento. Mantenha o botão direito ou L2, escolha a direção com WASD ou o analógico esquerdo e use **E** ou **□** para dar um impulso. Você pode disparar durante o deslocamento. O ponto que estava sob a mira permanece enquadrado durante o impulso até você mover o mouse, usar o analógico direito ou soltar a mira. Sem direção de movimento, o impulso segue para a frente.
 
 Em degraus, a câmera suaviza a variação de altura. Ao passar junto de um pilar ou atravessar um recorte, ela se aproxima do personagem e recupera a distância gradualmente. A frenagem e o pouso mudam a postura do piloto. Quedas maiores produzem um som mais forte e levantam poeira no ponto de contato.
+
+Se o salto ficar curto, continue avançando em direção à laje. O personagem se agarra quando as mãos alcançam uma borda com espaço para subir. Isso também funciona nos modelos importados.
 
 Um toque dá um salto curto. Segure o botão para alcançar mais altura. Você pode usar um impulso no ar antes do próximo pouso. Se o navegador liberar o mouse, clique no cenário para capturá-lo novamente. No menu do jogo, **Controles** mostra os comandos. Para detectar o gamepad, pressione um botão após conectá-lo. O mapeamento usa o padrão Web Gamepad.
 

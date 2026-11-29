@@ -6,6 +6,7 @@ import { avatar, releaseObject } from './art';
 import type { AudioFX } from './audio';
 import { ScoutDrone } from './scout';
 import { ShoulderBoom } from './camera';
+import { findLedge, type Ledge } from './ledge';
 import { LandingDust } from './landing-dust';
 
 const clamp = T.MathUtils.clamp,
@@ -34,6 +35,12 @@ export class Player {
   private dust = new LandingDust();
   private sight: T.Vector3 | null = null;
   private dashFocus: T.Vector3 | null = null;
+  private ledge: Ledge | null = null;
+  private climbTime = 0;
+  private grabCooldown = 0;
+  get ledgeState() {
+    return this.ledge ? (this.climbTime > 0 ? 'climbing' : 'hanging') : null;
+  }
   private airTime = 0;
   private landing = 0;
   private brake = 0;
@@ -71,6 +78,8 @@ export class Player {
   }
   reset(camera = false) {
     this.scout.recall();
+    this.ledge = null;
+    this.climbTime = this.grabCooldown = 0;
     this.feet.copy(this.checkpoint);
     this.previous.copy(this.feet);
     this.velocity.set(0, 0, 0);
@@ -127,8 +136,55 @@ export class Player {
       this.pitch = -0.14;
       input.recenter = false;
     }
-    this.aiming = input.aim;
-    this.hipFireTime = this.armed && input.fire ? 0.24 : Math.max(0, this.hipFireTime - dt);
+    this.aiming = !this.ledge && input.aim;
+    this.hipFireTime =
+      !this.ledge && this.armed && input.fire ? 0.24 : Math.max(0, this.hipFireTime - dt);
+  }
+  releaseLedge() {
+    if (!this.ledge) return;
+    this.velocity.copy(this.ledge.inward).multiplyScalar(-1.65);
+    this.velocity.y = -1.2;
+    this.ledge = null;
+    this.climbTime = 0;
+    this.grabCooldown = 0.4;
+    this.jumpBuffer = 0;
+  }
+  private advanceWorld() {
+    this.previous.copy(this.feet);
+    this.level.world.step();
+    this.feet.copy(this.body.translation());
+    this.feet.y -= FEET;
+  }
+  private stepLedge(dt: number, input: Input | undefined, x: number, z: number) {
+    const ledge = this.ledge!;
+    const jump = input?.jump;
+    if (input) input.jump = input.dash = false;
+    if (!this.climbTime && x * ledge.inward.x + z * ledge.inward.z < -0.55) {
+      this.releaseLedge();
+      return false;
+    }
+    const target = this.desired.copy(ledge.hang);
+    if (jump) this.jumpBuffer = 0.14;
+    const remaining = this.feet.distanceTo(ledge.hang);
+    if (!this.climbTime && remaining > 0.008) {
+      // Absorve a queda ao esticar os braços até a posição de apoio.
+      target.lerp(this.feet, Math.max(0, 1 - (4 * dt) / remaining));
+    } else if (this.jumpBuffer > 0 || this.climbTime > 0) {
+      this.jumpBuffer = 0;
+      this.climbTime = Math.min(1, this.climbTime + dt / 0.48);
+      const t = this.climbTime;
+      if (t < 0.6) target.lerp(ledge.lift, T.MathUtils.smoothstep(t, 0, 0.6));
+      else target.copy(ledge.lift).lerp(ledge.stand, T.MathUtils.smoothstep(t, 0.6, 1));
+      if (t === 1) {
+        this.ledge = null;
+        this.climbTime = 0;
+        this.grounded = true;
+        this.landing = 0.3;
+      }
+    }
+    this.body.setNextKinematicTranslation({ x: target.x, y: target.y + FEET, z: target.z });
+    this.advanceWorld();
+    return true;
   }
   step(dt: number, input?: Input) {
     const speed = this.aiming ? 3.15 : input?.run ? 7.45 : 4.45;
@@ -136,6 +192,8 @@ export class Player {
       moveZ = input?.moveZ ?? 0;
     const x = moveX * Math.cos(this.yaw) + moveZ * Math.sin(this.yaw);
     const z = moveX * Math.sin(this.yaw) - moveZ * Math.cos(this.yaw);
+    this.grabCooldown = Math.max(0, this.grabCooldown - dt);
+    if (this.ledge && this.stepLedge(dt, input, x, z)) return;
     const previousSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     const alignedSpeed =
       previousSpeed > 0.01
@@ -197,7 +255,6 @@ export class Player {
     );
     const fallSpeed = -this.desired.y;
     this.desired.multiplyScalar(dt);
-    const w = this.level.world;
     this.controller.computeColliderMovement(
       this.collider,
       this.desired,
@@ -209,10 +266,7 @@ export class Player {
     this.grounded = this.controller.computedGrounded() && this.velocity.y <= 0;
     if (this.grounded) this.velocity.y = -1.7;
     else if (this.velocity.y > 0 && move.y < this.desired.y - 0.015) this.velocity.y = 0;
-    this.previous.copy(this.feet);
-    w.step();
-    this.feet.copy(this.body.translation());
-    this.feet.y -= FEET;
+    this.advanceWorld();
     this.groundVelocity.set(move.x / dt, 0, move.z / dt);
     this.landing = Math.max(0, this.landing - 3.4 * dt);
     if (!this.grounded) this.airTime += dt;
@@ -225,6 +279,28 @@ export class Player {
         }
       }
       this.airTime = 0;
+    }
+    if (
+      !this.grounded &&
+      this.airTime > 0.035 &&
+      this.velocity.y <= 0 &&
+      this.grabCooldown === 0 &&
+      Math.hypot(x, z) > 0.52 &&
+      this.velocity.x * x + this.velocity.z * z > 0.6
+    ) {
+      const ledge = findLedge(this.level, this.feet, x, z);
+      if (ledge) {
+        this.ledge = ledge;
+        this.heading = Math.atan2(ledge.inward.x, ledge.inward.z);
+        this.velocity.set(0, 0, 0);
+        this.groundVelocity.set(0, 0, 0);
+        this.airTime = this.grace = this.jumpBuffer = this.dashLeft = this.dashBlend = 0;
+        this.brake = this.landing = this.hipFireTime = 0;
+        this.sight = this.dashFocus = null;
+        this.aiming = this.jumping = false;
+        this.audio.play('grab');
+        return;
+      }
     }
     if (this.weaponRaised || Math.hypot(x, z) > 0.05) {
       const angle = this.weaponRaised ? Math.PI - this.yaw : Math.atan2(x, z);
@@ -246,6 +322,7 @@ export class Player {
       dash: this.dashBlend,
       brake: this.brake,
       landing: this.landing,
+      climb: this.ledge ? this.climbTime : null,
     });
     this.dust.update(dt);
   }
