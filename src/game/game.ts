@@ -21,6 +21,7 @@ import { InspectionSelection, type InspectionPiece } from './inspection-selectio
 import { initialMeasurement, InspectionMeasurement, snapRadius, type MeasureUnit } from './inspection-measure';
 import { inspectionOpacity, type InspectionStyle } from './inspection-styles';
 import { allIfc, ifcFilterActive, ifcMatches, type IfcFilters } from './ifc-tree';
+import { activeMapLayer, buildMinimap, initialMinimap, type MapPoint, type MinimapKey, type MinimapState, type MinimapTrack } from './minimap';
 
 type PlayRuntime = typeof import('./play-runtime');
 const afterPaint = () => new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
@@ -79,6 +80,8 @@ export class Game {
   private recordCourse: string | null = null;
   private attemptActive = false;
   private nextDamageCheck = 0;
+  private minimapBuild = 0;
+  private nextMapSample = 0;
   private onPageHide = (event: PageTransitionEvent) => {
     if (!event.persisted) this.finishAttempt('interrompida');
   };
@@ -157,6 +160,7 @@ export class Game {
       pause: () => this.pause(),
       back: () => this.back(),
       inspect: () => this.startInspection(),
+      minimap: () => this.toggleMinimap(),
       pick: (x, y) => void this.pickInspection(x, y),
       measure: (point) => this.markInspectionMeasure(point),
       hover: (point) => { if (this.measurements?.state.active) this.measurePointer = point; },
@@ -322,6 +326,7 @@ export class Game {
     this.finishAttempt('interrompida');
     if (current) {
       this.closeInspection();
+      this.resetMinimap();
       this.releaseLevel();
       scene.setUnits(metres, unit);
     } else {
@@ -375,6 +380,7 @@ export class Game {
     this.mission = undefined;
   }
   private releaseModel() {
+    this.resetMinimap();
     this.closeInspection();
     this.releaseLevel();
     this.loaded?.dispose();
@@ -459,25 +465,26 @@ export class Game {
     }
     if (this.audio.enabled) this.audio.play('start');
   }
-  async play(mode: Mode = this.view.mode, storeyId?: number) {
+  async play(mode: Mode = this.view.mode, storeyId?: number, mapPoint?: MapPoint) {
     const phase = this.view.phase;
-    const direct = phase === 'inspecting' && (this.view.inspectionEntry === 'model' || storeyId !== undefined);
+    const targeted = storeyId !== undefined || mapPoint !== undefined;
+    const direct = phase === 'inspecting' && (this.view.inspectionEntry === 'model' || targeted);
     const scene = this.loaded;
     if (!scene || this.preparing || (!direct && phase !== 'menu' && phase !== 'won' && phase !== 'lost')) return;
     this.audio.unlock();
     const reuse = this.level && !this.level.hasCuts && this.level.measureDamage().removedVolume === 0
       ? this.level : undefined;
-    if (reuse && storeyId === undefined) {
+    if (reuse && !targeted) {
       this.enterMode(mode);
       return;
     }
-    const previousLayout = storeyId === undefined ? this.level?.layout : undefined;
+    const previousLayout = targeted ? undefined : this.level?.layout;
     const restoring = !reuse && (scene.hasGameplayCuts || !!this.level);
     const request = new AbortController();
     this.preparing = request;
     this.patch({
       phase: direct ? 'inspecting' : 'loading',
-      busy: reuse ? 'Validando o piso do pavimento…' :
+      busy: reuse ? 'Validando o ponto de partida…' :
         restoring ? 'Restaurando a estrutura…' : 'Preparando colisões e caminhos…',
       error: '',
     });
@@ -486,11 +493,14 @@ export class Game {
       // Deixa o estado de preparação chegar à tela antes do trabalho de colisão.
       await afterPaint();
       if (request.signal.aborted) return;
-      if (reuse && this.runtime && storeyId !== undefined) {
-        const spawn = this.runtime.ifcStoreySpawn(scene, reuse.world, reuse.terrain, storeyId);
+      if (reuse && this.runtime && targeted) {
+        const runtime = this.runtime;
+        const validate = () => mapPoint ? runtime.minimapSpawn(scene, reuse.world, reuse.terrain, mapPoint, storeyId)
+          : runtime.ifcStoreySpawn(scene, reuse.world, reuse.terrain, storeyId!);
+        const spawn = this.inspectionSelection ? this.inspectionSelection.withUnfilteredModel(validate) : validate();
         this.finishAttempt('interrompida');
         this.updateLevelSpawn(reuse, this.runtime, spawn);
-        this.markIfcSpawn(storeyId, spawn);
+        this.markTargetSpawn(spawn, storeyId, mapPoint);
         this.patch({ busy: '' });
         this.enterMode(mode);
         return;
@@ -514,7 +524,7 @@ export class Game {
       await runtime.initEngines();
       if (request.signal.aborted) return;
       const build = () => runtime.buildLevel(replacement ?? scene, {
-        previousLayout, storeyId, preferredSpawn: storeyId === undefined ? this.preferredSpawn : undefined,
+        previousLayout, storeyId, mapPoint, preferredSpawn: targeted ? undefined : this.preferredSpawn,
       });
       const level = !replacement && this.inspectionSelection
         ? this.inspectionSelection.withUnfilteredModel(build)
@@ -534,11 +544,13 @@ export class Game {
       }
       if (replacement) {
         this.finishAttempt('interrompida');
+        const openMap = this.view.minimap.open;
         this.releaseModel();
         this.loaded = replacement;
         this.stage.scene.add(replacement.root);
         this.stage.fit(replacement.box, replacement.asset.original);
         replacement = undefined;
+        if (openMap) this.patchMinimap({ open: true });
       }
       this.level = level;
       this.player = player;
@@ -548,7 +560,7 @@ export class Game {
       performance.mark('explorastruct:physics-ready', {
         detail: { metres: scene.metres, spawn: level.layout.spawn.toArray() },
       });
-      if (storeyId !== undefined) this.markIfcSpawn(storeyId, level.layout.spawn);
+      this.markTargetSpawn(level.layout.spawn, storeyId, mapPoint);
       this.patch({ phase, busy: '', gameReady: true, total: mission.beacons.length, record: this.courseRecord() });
       if (direct && !this.inspectionSelection && mode === 'game' && !mission.beacons.length)
         this.beginInspection('model');
@@ -568,8 +580,10 @@ export class Game {
       if (this.preparing === request) this.preparing = undefined;
     }
   }
-  private markIfcSpawn(storeyId: number, spawn: T.Vector3) {
-    performance.mark('explorastruct:ifc-storey-spawn', { detail: { storeyId, spawn: spawn.toArray() } });
+  private markTargetSpawn(spawn: T.Vector3, storeyId?: number, point?: MapPoint) {
+    if (storeyId !== undefined)
+      performance.mark('explorastruct:ifc-storey-spawn', { detail: { storeyId, spawn: spawn.toArray() } });
+    if (point) performance.mark('explorastruct:minimap-spawn', { detail: { storeyId, point, spawn: spawn.toArray() } });
   }
   private enterMode(mode: Mode) {
     if (mode === 'game' && !this.mission?.beacons.length) {
@@ -606,6 +620,8 @@ export class Game {
       error: '',
     });
     this.enter();
+    this.sampleMinimap(true);
+    if (this.view.minimap.open) void this.loadMinimap();
     this.audio.play('start');
     if (this.view.mode === 'game') this.hint('Mire e dispare nos relés âmbar.');
   }
@@ -728,6 +744,13 @@ export class Game {
       hint: '',
       error: '',
     });
+    const map = this.view.minimap;
+    this.patchMinimap({
+      layer: entry === 'walk' ? map.track?.layer ?? map.layer : map.data?.layers[1]?.key ?? 'all',
+      target: null, track: entry === 'model' ? null : map.track,
+    });
+    this.sampleMinimap(true);
+    if (map.open) void this.loadMinimap();
     // O evento de saída do pointer lock não pode reabrir a pausa.
     this.releaseControls();
     return true;
@@ -850,6 +873,10 @@ export class Game {
     selection.filterIfc(ifcFilterActive(filters)
       ? new Set(index.elements.filter((element) => ifcMatches(element, filters)).map((element) => element.expressId))
       : undefined);
+    const map = this.view.minimap;
+    if (filters.floor !== this.view.inspectionIfcFilters.floor && map.layer !== filters.floor &&
+        filters.floor !== 'unassigned' && map.data?.layers.some(({ key }) => key === filters.floor))
+      this.patchMinimap({ layer: filters.floor, target: null });
     this.measureDirty = true;
     if (this.inspectionTarget && !selection.allows(this.inspectionTarget)) this.clearInspectionSelection();
     this.patch({ inspectionIfcFilters: filters, inspectionIfcNotice: '', error: '' });
@@ -972,6 +999,100 @@ export class Game {
     this.closeInspection();
     this.enter();
   }
+  private patchMinimap(fields: Partial<MinimapState>) {
+    const state = this.view.minimap;
+    if (Object.entries(fields).some(([key, value]) => value !== state[key as keyof MinimapState]))
+      this.patch({ minimap: { ...state, ...fields } });
+  }
+  private resetMinimap() {
+    this.minimapBuild++;
+    this.nextMapSample = 0;
+    this.patch({ minimap: initialMinimap });
+  }
+  toggleMinimap() {
+    if (!this.loaded || this.view.busy || (this.view.phase !== 'inspecting' && this.view.phase !== 'playing')) return;
+    const open = !this.view.minimap.open;
+    this.patchMinimap({ open });
+    if (!open) return;
+    if (this.view.minimap.data) this.sampleMinimap(true);
+    else void this.loadMinimap();
+  }
+  private async loadMinimap() {
+    const model = this.loaded, map = this.view.minimap;
+    if (!model || !map.open || map.data || map.busy) return;
+    const build = ++this.minimapBuild;
+    this.patchMinimap({ busy: true, error: '' });
+    await afterPaint();
+    if (this.disposed || this.minimapBuild !== build || this.loaded !== model) return;
+    if (!this.view.minimap.open) {
+      this.patchMinimap({ busy: false });
+      return;
+    }
+    try {
+      const data = buildMinimap(model);
+      const selected = this.view.inspectionIfcFilters.floor;
+      const available = (layer: MinimapKey | 'unassigned') => data.layers.some(({ key }) => key === layer);
+      const layer = typeof selected === 'number' && available(selected) ? selected
+        : map.layer !== 'all' && available(map.layer) ? map.layer : data.layers[1]?.key ?? 'all';
+      this.patchMinimap({ data, layer, busy: false });
+      this.sampleMinimap(true);
+    } catch {
+      this.patchMinimap({ busy: false, error: 'Não foi possível desenhar o minimapa deste modelo.' });
+    }
+  }
+  private invalidateMinimap() {
+    if (!this.view.minimap.open && !this.view.minimap.data) return;
+    this.minimapBuild++;
+    this.patchMinimap({ busy: false, data: null, target: null });
+    if (this.view.minimap.open) void this.loadMinimap();
+  }
+  private sampleMinimap(force = false) {
+    const map = this.view.minimap;
+    const actor = this.player;
+    if (!map.open || !map.data || !actor || (!force && this.clock < this.nextMapSample)) return;
+    if (this.view.phase !== 'playing' && this.view.inspectionEntry !== 'walk') return;
+    this.nextMapSample = this.clock + 0.085;
+    const drone = actor.scout.active;
+    const p = drone ? actor.scout.position : actor.feet;
+    const degrees = T.MathUtils.radToDeg(drone ? actor.scout.yaw : actor.yaw);
+    const centimetres = (m: number) => Math.round(m * 100) / 100;
+    const track: MinimapTrack = {
+      x: centimetres(p.x), y: centimetres(p.y), z: centimetres(p.z),
+      bearing: Math.round(T.MathUtils.euclideanModulo(degrees, 360) * 2) / 2 % 360,
+      kind: drone ? 'drone' : 'pilot',
+      layer: activeMapLayer(map.data.layers, p.y, map.track?.kind === (drone ? 'drone' : 'pilot') ? map.track.layer : undefined),
+    };
+    const changed = Object.entries(track).some(([key, value]) => map.track?.[key as keyof MinimapTrack] !== value);
+    this.patchMinimap({
+      layer: this.view.phase === 'playing' ? track.layer : map.layer,
+      track: changed ? track : map.track,
+    });
+  }
+  selectMinimapLayer(layer: MinimapKey) {
+    if (this.view.phase !== 'inspecting' || this.view.busy || !this.view.minimap.data?.layers.some((l) => l.key === layer)) return;
+    this.patchMinimap({ layer, target: null });
+    this.patch({ error: '' });
+  }
+  markMinimapPoint(point: MapPoint) {
+    if (this.view.phase !== 'inspecting' || this.view.busy || !this.view.minimap.data ||
+        !Number.isFinite(point.x) || !Number.isFinite(point.z)) return;
+    this.patchMinimap({ target: point });
+    this.patch({ error: '' });
+  }
+  frameMinimapLayer() {
+    if (this.view.phase !== 'inspecting' || this.view.busy) return;
+    const map = this.view.minimap, layer = map.data?.layers.find((item) => item.key === map.layer);
+    if (!layer) return;
+    if (this.view.inspectionIfc && this.view.inspectionIfcFilters.floor !== layer.key)
+      this.filterInspectionIfc({ floor: layer.key, category: null });
+    this.setInspectionPreset('plan');
+    this.inspection.fit(layer.bounds);
+  }
+  startMinimapWalk() {
+    const map = this.view.minimap;
+    if (this.view.phase !== 'inspecting' || !map.target || !map.data) return;
+    void this.play('tour', typeof map.layer === 'number' ? map.layer : undefined, map.target);
+  }
   private closeInspection() {
     const original = this.inspectionActors;
     if (!this.inspectionSelection) return;
@@ -986,6 +1107,7 @@ export class Game {
     this.inspectionDetails?.dispose();
     this.inspectionActors = this.inspectionSelection = this.inspectionDetails = undefined;
     this.inspectionSection = undefined;
+    this.patchMinimap({ target: null });
     this.patch({
       inspectionVisibility: 'all', inspectionSection: null, inspectionSectionAxes: [],
       inspectionStyle: 'original', inspectionOpacity: inspectionOpacity.initial,
@@ -1031,7 +1153,8 @@ export class Game {
       if (this.measurements?.cancel()) {
         this.measurePointer = null;
         this.measureChanged();
-      } else if (this.view.inspectionPiece) this.clearInspectionSelection();
+      } else if (this.view.minimap.open) this.toggleMinimap();
+      else if (this.view.inspectionPiece) this.clearInspectionSelection();
       else this.leaveInspection();
     }
     else if (this.view.phase === 'placing' || this.view.phase === 'won' || this.view.phase === 'lost')
@@ -1230,6 +1353,7 @@ export class Game {
       else {
         try {
           if (level.cut(target, size)) {
+            this.invalidateMinimap();
             if (metered) this.patch({ largeCharges: this.view.largeCharges - 1 });
             this.nextDamageCheck = 0;
             this.audio.play('relay');
@@ -1341,6 +1465,7 @@ export class Game {
         player.pose(this.debt / FIXED, dt, this.elapsed);
         drone.frame(this.camera, this.debt / FIXED, dt, this.elapsed);
       } else player.frame(this.camera, this.debt / FIXED, dt, this.elapsed);
+      this.sampleMinimap();
       this.audio.thruster(drone.active && drone.thrusting);
       let target = false;
       if (!drone.active && !player.ledgeState && !mission.complete && player.armed) {

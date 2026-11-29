@@ -163,9 +163,18 @@ function beamClearance() {
   shape.dispose();
   return glbPayload('ensaio-altura-livre-cm.glb', doc, binary);
 }
+function pavilionWithClearStair() {
+  const source = readFileSync(pavilion, 'utf8')
+    // A galeria começa no último degrau, deixando a escada livre de laje e vigas acima.
+    .replace(/^#93=IFCCARTESIANPOINTLIST2D.*$/m,
+      '#93=IFCCARTESIANPOINTLIST2D(((7630.,0.),(7630.,8000.),(12000.,8000.),(12000.,0.),(7630.,0.)));')
+    .replace(/^#(?:245|264)=IFCBEAM.*;\r?\n/gm, '')
+    .replace(/,#(?:245|264)(?=[,)])/g, '');
+  return { name: 'pavilhao-escada-livre.ifc', mimeType: 'application/x-step', buffer: Buffer.from(source) };
+}
 const pieceCard = (page) => page.getByRole('complementary', { name: 'Ficha da peça' });
 const cutSlider = (page) => page.getByRole('slider', { name: 'Posição do corte' });
-const inspectionCanvas = (page) => page.locator('main.inspecting canvas');
+const inspectionCanvas = (page) => page.locator('main.inspecting .viewport canvas');
 const ifcBrowser = (page) => page.getByRole('complementary', { name: 'Pavimentos e categorias IFC' });
 const ifcFloor = (page) => ifcBrowser(page).getByLabel('Pavimento IFC', { exact: true });
 const ifcCategory = (page) => ifcBrowser(page).getByLabel('Categoria IFC', { exact: true });
@@ -175,6 +184,11 @@ const opacitySlider = (page) => page.getByRole('slider', { name: 'Opacidade do m
 const measurePanel = (page) => page.getByRole('complementary', { name: 'Medição', exact: true });
 const measureResult = (page, id = 1) => measurePanel(page).getByRole('article', { name: 'Medida ' + id });
 const previewKind = (page, kind) => page.locator('.measure-hover[data-snap=' + kind + ']');
+const minimap = (page) => page.getByRole('region', { name: 'Minimapa', exact: true });
+const mapLevel = (page) => minimap(page).getByLabel('Pavimento do minimapa', { exact: true });
+const mapMarker = (page) => minimap(page).locator('.minimap-track');
+const mapPick = (page) => button(minimap(page), 'Marcar ponto de partida na planta');
+const mapWalk = (page) => button(minimap(page), 'Começar passeio aqui');
 const paint = (page) => page.evaluate(() => new Promise((resolve) =>
   requestAnimationFrame(() => requestAnimationFrame(resolve))));
 async function selectAt(page, x, y) {
@@ -206,6 +220,34 @@ async function markAt(page, { x, y }, kind) {
   await page.mouse.move(x, y);
   await previewKind(page, kind).waitFor({ state: 'visible' });
   await page.mouse.click(x, y);
+}
+async function pointOnMap(page, width, depth, x, z) {
+  const map = mapPick(page);
+  const rect = await map.boundingBox();
+  // Mesma referência em todos os pavimentos, centrada no contorno geral.
+  const scale = Math.min(262 / width, 158 / depth);
+  await map.click({ position: { x: (144 + x * scale) * rect.width / 288, y: (92 + z * scale) * rect.height / 184 } });
+}
+async function turnPilot(page, bearing) {
+  const current = Number(await mapMarker(page).getAttribute('data-bearing'));
+  const delta = ((bearing - current + 540) % 360 - 180) * Math.PI / 180;
+  await page.evaluate(async (pixels) => {
+    await new Promise((resolve) => setTimeout(resolve, 155)); // intervalo de proteção do pointer lock
+    const scene = document.querySelector('.viewport canvas'), pointerId = 97;
+    scene.dispatchEvent(new PointerEvent('pointerdown', { pointerId, clientX: 0, clientY: 0, button: 0 }));
+    let x = 0, remaining = Math.round(pixels);
+    while (remaining) {
+      const step = Math.max(-100, Math.min(100, remaining));
+      x += step;
+      remaining -= step;
+      window.dispatchEvent(new PointerEvent('pointermove', { pointerId, clientX: x, clientY: 0, movementX: step }));
+    }
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId, button: 0 }));
+  }, delta / 0.003);
+  await page.waitForFunction((angle) => {
+    const marker = document.querySelector('.minimap-track');
+    return marker && Math.abs(Number(marker.dataset.bearing) - angle) <= 1;
+  }, bearing);
 }
 
 test('o IFC do pavilhão aparece antes da física e entra no Passeio com escala e piso válidos', async (t) => {
@@ -463,6 +505,96 @@ test('mede altura livre sob uma viga GLB em centímetros, com encaixe nas aresta
   t.diagnostic('GLB em cm · 320 cm sob a viga menos 20 cm no topo do piso = 3 m de altura livre');
 });
 
+test('o minimapa IFC enquadra a Galeria, rejeita o vazio e inicia o Passeio no ponto marcado', async (t) => {
+  const { page, requests, errors } = await openPage(t);
+  await importFile(page, pavilion);
+  await firstInspection(page);
+  await button(page, 'Minimapa').click();
+  await mapLevel(page).selectOption({ label: 'Galeria' });
+  await minimap(page).getByText('3,40 m', { exact: true }).waitFor();
+  await button(minimap(page), 'Enquadrar no visualizador').click();
+  assert.equal(await button(page, 'Planta').getAttribute('aria-pressed'), 'true');
+  await minimap(page).getByRole('img', { name: 'Vista superior de Galeria' }).waitFor();
+  await checkCold(page, requests);
+  await mapPick(page).click({ position: { x: 2, y: 2 } });
+  await mapWalk(page).click();
+  await page.getByRole('alert').getByText(/ponto marcado não tem piso caminhável/).waitFor();
+  await inspectionCanvas(page).waitFor();
+  assert.equal((await entries(page, 'minimap-spawn')).length, 0);
+  await pointOnMap(page, 12, 8, -2, -2);
+  await mapWalk(page).click();
+  await page.locator('main.playing').waitFor();
+  await minimap(page).getByRole('heading', { name: 'Galeria' }).waitFor();
+  await mapMarker(page).waitFor();
+  const detail = (await entries(page, 'minimap-spawn')).at(-1).detail;
+  assert.equal(detail.storeyId, 24);
+  assert.ok(Math.abs(detail.spawn[0] + 2) < .12 && Math.abs(detail.spawn[2] + 2) < .12);
+  assert.ok(Math.abs(detail.spawn[1] - 3.422) < .02);
+  await page.keyboard.press('m');
+  await minimap(page).waitFor({ state: 'detached' });
+  await page.keyboard.press('m');
+  await mapMarker(page).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('o piloto sobe a escada IFC e o minimapa acompanha posição, direção e pavimento', async (t) => {
+  const { page, errors } = await openPage(t);
+  await importFile(page, pavilionWithClearStair());
+  await firstInspection(page);
+  await page.keyboard.press('m');
+  await mapLevel(page).selectOption({ label: 'Térreo' });
+  await pointOnMap(page, 12, 8, -4.6, 0.04);
+  await mapWalk(page).click();
+  await page.locator('main.playing').waitFor();
+  await minimap(page).getByRole('heading', { name: 'Térreo' }).waitFor();
+  await mapMarker(page).waitFor();
+  const x0 = Number(await mapMarker(page).getAttribute('data-x'));
+  const before = await mapMarker(page).getAttribute('transform');
+  await turnPilot(page, 90);
+  assert.notEqual(await mapMarker(page).getAttribute('transform'), before);
+  await page.keyboard.down('w');
+  try {
+    await page.waitForFunction(() => {
+      const marker = document.querySelector('.minimap-track');
+      return document.querySelector('.minimap-heading h3')?.textContent === 'Galeria' &&
+        marker && Number(marker.dataset.x) > 1.74;
+    }, undefined, { timeout: 14000 });
+  } finally {
+    await page.keyboard.up('w');
+  }
+  const x1 = Number(await mapMarker(page).getAttribute('data-x'));
+  assert.ok(x1 - x0 > 6, 'o piloto percorre fisicamente a escada');
+  assert.ok(Math.abs(Number(await mapMarker(page).getAttribute('data-z'))) < 0.45);
+  assert.ok(Math.abs(Number(await mapMarker(page).getAttribute('data-bearing')) - 90) <= 1);
+  assert.equal((await entries(page, 'minimap-spawn')).length, 1, 'não houve um segundo início na Galeria');
+  assert.deepEqual(errors, []);
+  t.diagnostic(`IFC · Térreo → Galeria por movimento do piloto · x de ${x0.toFixed(2)} para ${x1.toFixed(2)} m · rumo 90°`);
+});
+
+test('o minimapa do GLB mostra o contorno geral e as alturas do modelo e do piloto', async (t) => {
+  const { page, errors } = await openPage(t);
+  await importFile(page, beamClearance());
+  await button(page, 'Centímetros (cm)').click();
+  await firstInspection(page);
+  await button(page, 'Minimapa').click();
+  await minimap(page).getByRole('heading', { name: 'Planta geral' }).waitFor();
+  await minimap(page).getByText('3,40 m', { exact: true }).waitFor();
+  assert.equal(await mapLevel(page).count(), 0);
+  await page.waitForFunction(() =>
+    document.querySelector('.minimap-plan canvas')?.getContext('2d').getImageData(144, 92, 1, 1).data[3] > 0);
+  await pointOnMap(page, 6, 2, 2.6, 0);
+  await mapWalk(page).click();
+  await page.locator('main.playing').waitFor();
+  await minimap(page).getByRole('heading', { name: 'Planta geral' }).waitFor();
+  await mapMarker(page).waitFor();
+  const reading = minimap(page).locator('.minimap-reading').getByText(/^Piloto/);
+  await reading.waitFor();
+  assert.match(await reading.textContent(), /Piloto\s*0,\d{2} m/);
+  const { spawn } = (await entries(page, 'minimap-spawn')).at(-1).detail;
+  assert.ok(Math.abs(spawn[0] - 2.6) < .12 && Math.abs(spawn[1] - .222) < .02);
+  assert.deepEqual(errors, []);
+});
+
 test('a Estação Maré mantém a prévia, escolha de personagem e Desafio com física sob demanda', async (t) => {
   const { page, requests, errors } = await openPage(t);
   await page.getByRole('button', { name: /Escolher personagem/ }).click();
@@ -477,6 +609,9 @@ test('a Estação Maré mantém a prévia, escolha de personagem e Desafio com f
   await page.getByLabel('Tempo do Desafio').waitFor();
   const kickoff = (await entries(page, 'physics-preparation-start')).at(-1);
   assert.deepEqual(kickoff.detail, { mode: 'game', metres: 1 });
+  await page.keyboard.press('m');
+  await minimap(page).getByRole('heading', { name: 'Planta geral' }).waitFor();
+  await mapMarker(page).waitFor();
   assert.deepEqual(errors, []);
 });
 

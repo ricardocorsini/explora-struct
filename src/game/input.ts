@@ -6,6 +6,7 @@ interface Hooks {
   pause: () => void;
   back: () => void;
   inspect: () => boolean;
+  minimap?: () => void;
   pick: (x: number, y: number) => void;
   measure?: (point: InspectionPointer) => boolean;
   hover?: (point: InspectionPointer | null) => void;
@@ -94,6 +95,12 @@ export class Input {
         if (e.code === 'Escape' && !e.repeat) {
           e.preventDefault();
           hooks.back();
+          return;
+        }
+        if (e.code === 'KeyM' && !e.repeat && (phase === 'playing' || phase === 'inspecting') &&
+            !(typeof HTMLElement !== 'undefined' && e.target instanceof HTMLElement && e.target.closest('input, textarea, select'))) {
+          e.preventDefault();
+          hooks.minimap?.();
           return;
         }
         if (phase === 'playing' && e.code === 'KeyI') {
