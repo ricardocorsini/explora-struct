@@ -49,6 +49,16 @@ export class InspectionSection {
 
   snapshot() { return this.state ? { ...this.state } : null; }
 
+  restore(state: InspectionSectionState | null) {
+    if (!state || !this.availableAxes.includes(state.axis) || !Number.isFinite(state.position)) {
+      this.clear();
+      return;
+    }
+    const { axis, inverted } = state;
+    const position = T.MathUtils.clamp(state.position, this.bounds.min[axis], this.bounds.max[axis]);
+    this.apply(axis, position, inverted);
+  }
+
   controls(): InspectionSectionControls | null {
     const state = this.snapshot();
     if (!state) return null;
@@ -64,6 +74,10 @@ export class InspectionSection {
 
   private set(axis: SectionAxis, step: number, inverted: boolean) {
     const position = T.MathUtils.lerp(this.bounds.min[axis], this.bounds.max[axis], step / sectionSteps);
+    this.apply(axis, position, inverted);
+  }
+
+  private apply(axis: SectionAxis, position: number, inverted: boolean) {
     this.state = { axis, position, inverted };
     // O Three.js descarta o semiespaço negativo. Por padrão ficam as coordenadas menores.
     const sign = inverted ? 1 : -1;

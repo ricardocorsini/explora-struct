@@ -62,3 +62,13 @@ test('a seleção só é limpa quando a peça inteira fica do lado recortado', (
   assert.equal(cut.mayShow(upper), true);
   assert.equal(cut.mayShow(spanning), true);
 });
+
+test('um corte recuperado conserva a coordenada e o semiespaço ou volta a ficar desligado', () => {
+  const cut = new InspectionSection(model);
+  cut.restore({ axis: 'z', position: 2.71, inverted: true });
+  assert.deepEqual(cut.snapshot(), { axis: 'z', position: 2.71, inverted: true });
+  assert.ok(cut.plane.distanceToPoint(new Vector3(0, 0, 3)) > 0);
+  assert.ok(cut.plane.distanceToPoint(new Vector3(0, 0, 0)) < 0);
+  cut.restore(null);
+  assert.deepEqual(cut.planes, []);
+});

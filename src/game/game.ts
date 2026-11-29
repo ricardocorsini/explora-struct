@@ -15,22 +15,21 @@ import { AttemptClock, ChallengeRecords, courseKey } from './records';
 import { PilotStudio } from './pilot-studio';
 import { readPilot, type PilotId } from './pilots';
 import { avatar, releaseObject } from './art';
-import { InspectionCamera, type InspectionCameraState, type InspectionPreset } from './inspection-camera';
-import { InspectionSection, type InspectionSectionState, type SectionAxis } from './inspection-section';
+import { InspectionCamera, type InspectionPreset } from './inspection-camera';
+import { InspectionSection, type SectionAxis } from './inspection-section';
 import { InspectionSelection, type InspectionPiece } from './inspection-selection';
 import { initialMeasurement, InspectionMeasurement, snapRadius, type MeasureUnit } from './inspection-measure';
 import { inspectionOpacity, type InspectionStyle } from './inspection-styles';
 import { allIfc, ifcFilterActive, ifcMatches, type IfcFilters } from './ifc-tree';
 import { activeMapLayer, buildMinimap, initialMinimap, type MapPoint, type MinimapKey, type MinimapState, type MinimapTrack } from './minimap';
+import {
+  initialInspectionViews, InspectionViewStore, inspectionViewKey, noteTextLimit, viewNameLimit,
+  type InspectionNoteAnchor, type InspectionViewsState, type InspectionViewState,
+} from './inspection-views';
 
 type PlayRuntime = typeof import('./play-runtime');
 const afterPaint = () => new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 const preparationHelp = 'A inspeção continua disponível. Você pode ajustar a unidade ou abrir outro modelo.';
-
-export interface InspectionViewState {
-  camera: InspectionCameraState;
-  section: InspectionSectionState | null;
-}
 
 export class Game {
   private view: View = { ...initialView };
@@ -45,6 +44,10 @@ export class Game {
   private inspectionBounds?: T.Box3;
   private inspectionDetails?: IfcDetailsReader;
   private inspectionVersion = 0;
+  private readonly savedViews = new InspectionViewStore();
+  private readonly noteMarker: HTMLDivElement;
+  private readonly notePoint = new T.Vector3();
+  private notePiece?: { globalId: string; part: InspectionPiece | null };
   private measurements?: InspectionMeasurement;
   private measurePointer: InspectionPointer | null = null;
   private lastMeasurePointer: InspectionPointer | null = null;
@@ -154,6 +157,11 @@ export class Game {
     canvas.tabIndex = -1;
     canvas.setAttribute('aria-label', 'Cenário 3D de ExploraStruct');
     host.appendChild(canvas);
+    this.noteMarker = document.createElement('div');
+    this.noteMarker.className = 'inspection-note-marker';
+    this.noteMarker.setAttribute('aria-hidden', 'true');
+    this.noteMarker.hidden = true;
+    host.appendChild(this.noteMarker);
     this.inspection = new InspectionCamera(canvas);
     this.input = new Input(canvas, {
       phase: () => this.view.phase,
@@ -730,6 +738,7 @@ export class Game {
       inspectionPreset: this.inspection.preset,
       inspectionPiece: null,
       inspectionVisibility: 'all',
+      inspectionViews: { ...initialInspectionViews, items: this.savedViews.read(inspectionViewKey(scene.asset.modelId, scene.metres)) },
       inspectionMeasure: initialMeasurement,
       inspectionStyle: 'original',
       inspectionOpacity: inspectionOpacity.initial,
@@ -770,6 +779,7 @@ export class Game {
   }
   toggleInspectionMeasure() {
     if (this.view.phase !== 'inspecting' || this.view.busy) return;
+    if (this.view.inspectionViews.picking) this.patchInspectionViews({ picking: false, notice: '' });
     (this.measurements ??= new InspectionMeasurement(this.host)).toggle();
     this.measurePointer = null;
     this.measureChanged();
@@ -831,9 +841,169 @@ export class Game {
     tool.draw(camera, size.x, size.y, cut);
   }
   captureInspectionView(): InspectionViewState | null {
-    if (this.view.phase !== 'inspecting') return null;
+    const selection = this.inspectionSelection;
+    if (this.view.phase !== 'inspecting' || !selection) return null;
     const camera = this.inspection.snapshot();
-    return camera ? { camera, section: this.inspectionSection?.snapshot() ?? null } : null;
+    return camera ? {
+      camera, section: this.inspectionSection?.snapshot() ?? null, visibility: selection.visibilitySnapshot(),
+      filters: { ...this.view.inspectionIfcFilters }, style: this.view.inspectionStyle, opacity: this.view.inspectionOpacity,
+    } : null;
+  }
+  private patchInspectionViews(fields: Partial<InspectionViewsState>) {
+    const state = this.view.inspectionViews;
+    if (Object.entries(fields).some(([key, value]) => value !== state[key as keyof InspectionViewsState]))
+      this.patch({ inspectionViews: { ...state, ...fields } });
+  }
+  private inspectionViewScope() {
+    return this.loaded && this.view.phase === 'inspecting' && !this.view.busy
+      ? inspectionViewKey(this.loaded.asset.modelId, this.loaded.metres) : null;
+  }
+  toggleInspectionViews() {
+    const scope = this.inspectionViewScope();
+    if (!scope) return;
+    const open = !this.view.inspectionViews.open;
+    this.patchInspectionViews({
+      open, picking: false, draftPoint: null, notice: '', error: '',
+      items: open ? this.savedViews.read(scope) : this.view.inspectionViews.items,
+    });
+  }
+  toggleInspectionNotePoint() {
+    if (!this.inspectionViewScope()) return;
+    const picking = !this.view.inspectionViews.picking;
+    if (picking && this.measurements?.state.active) {
+      this.measurements.toggle();
+      this.measurePointer = null;
+      this.measureChanged();
+    }
+    this.patchInspectionViews({ picking, notice: '', error: '' });
+  }
+  clearInspectionNotePoint() {
+    if (this.inspectionViewScope())
+      this.patchInspectionViews({ draftPoint: null, picking: false, notice: '', error: '' });
+  }
+  saveInspectionView(name: string, text: string) {
+    const scope = this.inspectionViewScope(), snapshot = this.captureInspectionView();
+    if (!scope || !snapshot) return false;
+    const views = this.view.inspectionViews;
+    const title = name.trim(), note = text.trim(), anchor = views.draftPoint ?? views.selection;
+    if (!title || title.length > viewNameLimit || note.length > noteTextLimit) {
+      this.patchInspectionViews({ notice: '', error: 'Informe um nome válido para a vista e confira o tamanho do apontamento.' });
+      return false;
+    }
+    if (note && !anchor) {
+      this.patchInspectionViews({ notice: '', error: 'Selecione uma peça ou marque um ponto 3D para ancorar o apontamento.' });
+      return false;
+    }
+    const saved = this.savedViews.add(scope, title, snapshot, note && anchor ? { text: note, anchor } : null);
+    if (!saved) {
+      this.patchInspectionViews({ notice: '', error: 'Não foi possível salvar a vista no armazenamento deste navegador.' });
+      return false;
+    }
+    this.patchInspectionViews({
+      items: saved.items, active: saved.id, picking: false, draftPoint: null, notice: 'Vista salva neste dispositivo.', error: '',
+    });
+    return true;
+  }
+  restoreInspectionView(id: string) {
+    const scope = this.inspectionViewScope(), selection = this.inspectionSelection;
+    if (!scope || !selection) return;
+    const items = this.savedViews.read(scope), item = items.find((view) => view.id === id);
+    if (!item) {
+      this.patchInspectionViews({ items, notice: '', error: 'Esta vista não está mais disponível.' });
+      return;
+    }
+    const state = item.state, filters = this.view.inspectionIfc ? state.filters : allIfc;
+    this.clearInspectionSelection();
+    selection.restoreVisibilitySnapshot(state.visibility, this.inspectionIfcIds(filters));
+    this.inspectionSection?.restore(state.section);
+    this.inspection.restore(state.camera);
+    const style = selection.setStyle(state.style) ? state.style : 'original';
+    if (style !== state.style) selection.setStyle(style);
+    const opacity = selection.setOpacity(state.opacity);
+    this.measureDirty = true;
+    const map = this.view.minimap;
+    if (filters.floor !== 'unassigned' && map.data?.layers.some(({ key }) => key === filters.floor))
+      this.patchMinimap({ layer: filters.floor, target: null });
+    this.patch({
+      inspectionPreset: this.inspection.preset,
+      inspectionSection: this.inspectionSection?.controls() ?? null,
+      inspectionVisibility: selection.visibility,
+      inspectionIfcFilters: filters, inspectionIfcNotice: '',
+      inspectionStyle: style, inspectionOpacity: opacity,
+    });
+    this.patchInspectionViews({ items, active: id, picking: false, draftPoint: null, notice: 'Vista restaurada.', error: '' });
+  }
+  renameInspectionView(id: string, name: string) {
+    const scope = this.inspectionViewScope();
+    if (!scope) return false;
+    const title = name.trim();
+    const items = title && title.length <= viewNameLimit ? this.savedViews.rename(scope, id, title) : null;
+    if (!items) {
+      this.patchInspectionViews({ notice: '', error: title ? 'Não foi possível renomear a vista.' : 'Informe o novo nome da vista.' });
+      return false;
+    }
+    this.patchInspectionViews({ items, notice: 'Vista renomeada.', error: '' });
+    return true;
+  }
+  removeInspectionView(id: string) {
+    const scope = this.inspectionViewScope();
+    if (!scope) return;
+    const items = this.savedViews.remove(scope, id);
+    if (!items) {
+      this.patchInspectionViews({ notice: '', error: 'Não foi possível excluir a vista.' });
+      return;
+    }
+    this.patchInspectionViews({
+      items, active: this.view.inspectionViews.active === id ? null : this.view.inspectionViews.active,
+      notice: 'Vista excluída.', error: '',
+    });
+  }
+  private activeInspectionNote() {
+    const { active, items } = this.view.inspectionViews;
+    return active ? items.find((item) => item.id === active)?.note : undefined;
+  }
+  selectInspectionNotePiece() {
+    if (!this.inspectionViewScope()) return;
+    const note = this.activeInspectionNote(), selection = this.inspectionSelection;
+    if (!selection || note?.anchor.kind !== 'ifc') return;
+    const { globalId, point } = note.anchor;
+    const row = this.view.inspectionIfc?.elements.find((item) => item.globalId === globalId);
+    const piece = row && selection.ifcPiece(row.expressId);
+    if (!piece || !selection.allows(piece)) {
+      this.patchInspectionViews({ notice: '', error: 'A peça anotada não está visível nesta vista.' });
+      return;
+    }
+    void this.showInspectionPiece(piece, false, new T.Vector3().fromArray(point));
+    this.patchInspectionViews({ notice: '', error: '' });
+  }
+  private drawInspectionNote() {
+    const marker = this.noteMarker, state = this.view.inspectionViews, note = this.activeInspectionNote();
+    const anchor = state.draftPoint ?? note?.anchor;
+    if (this.view.phase !== 'inspecting' || !anchor) {
+      marker.hidden = true;
+      return;
+    }
+    const point = this.notePoint.fromArray(anchor.point), plane = this.inspectionSection?.plane;
+    if (plane && plane.distanceToPoint(point) < -1e-6) { marker.hidden = true; return; }
+    if (anchor.kind === 'ifc') {
+      if (this.notePiece?.globalId !== anchor.globalId) {
+        const id = this.view.inspectionIfc?.elements.find((item) => item.globalId === anchor.globalId)?.expressId;
+        this.notePiece = { globalId: anchor.globalId, part: id === undefined ? null : this.inspectionSelection?.ifcPiece(id) ?? null };
+      }
+      const piece = this.notePiece.part;
+      if (piece && !this.inspectionSelection?.allows(piece)) { marker.hidden = true; return; }
+    }
+    point.project(this.inspection.camera);
+    if (!Number.isFinite(point.z) || Math.abs(point.z) > 1 || Math.abs(point.x) > 1 || Math.abs(point.y) > 1) {
+      marker.hidden = true;
+      return;
+    }
+    marker.hidden = false;
+    marker.dataset.anchor = anchor.kind;
+    marker.style.left = (point.x + 1) * 50 + '%';
+    marker.style.top = (1 - point.y) * 50 + '%';
+    const label = state.draftPoint ? 'Ponto marcado' : 'Apontamento';
+    if (marker.textContent !== label) marker.textContent = label;
   }
   setInspectionSection(axis: SectionAxis) {
     if (this.view.phase !== 'inspecting') return;
@@ -866,13 +1036,17 @@ export class Game {
     if (!this.view.inspectionIfc || this.view.phase !== 'inspecting' || this.view.busy) return;
     this.patch({ inspectionIfcOpen: !this.view.inspectionIfcOpen, inspectionIfcNotice: '' });
   }
+  private inspectionIfcIds(filters: IfcFilters) {
+    const index = this.view.inspectionIfc;
+    return index && ifcFilterActive(filters)
+      ? new Set(index.elements.filter((element) => ifcMatches(element, filters)).map((element) => element.expressId))
+      : undefined;
+  }
   filterInspectionIfc(filters: IfcFilters) {
     const { inspectionIfc: index, phase, busy } = this.view;
     const selection = this.inspectionSelection;
     if (!index || !selection || phase !== 'inspecting' || busy) return;
-    selection.filterIfc(ifcFilterActive(filters)
-      ? new Set(index.elements.filter((element) => ifcMatches(element, filters)).map((element) => element.expressId))
-      : undefined);
+    selection.filterIfc(this.inspectionIfcIds(filters));
     const map = this.view.minimap;
     if (filters.floor !== this.view.inspectionIfcFilters.floor && map.layer !== filters.floor &&
         filters.floor !== 'unassigned' && map.data?.layers.some(({ key }) => key === filters.floor))
@@ -900,19 +1074,39 @@ export class Game {
   private pickInspection(x: number, y: number) {
     const selection = this.inspectionSelection;
     if (this.view.phase !== 'inspecting' || !selection) return;
-    const piece = selection.pick(x, y, this.inspection.camera, this.inspectionSection?.plane);
-    if (!piece) {
+    const target = selection.pickSurface(x, y, this.inspection.camera, this.inspectionSection?.plane);
+    if (this.view.inspectionViews.picking) {
+      if (target) this.patchInspectionViews({
+        draftPoint: { kind: 'point', point: target.hit.point.toArray() },
+        picking: false, notice: '', error: '',
+      });
+      else this.patchInspectionViews({ notice: '', error: 'Clique em uma superfície visível para marcar o ponto 3D.' });
+      return;
+    }
+    if (!target) {
       this.clearInspectionSelection();
       return;
     }
-    void this.showInspectionPiece(piece);
+    void this.showInspectionPiece(target.piece, false, target.hit.point);
   }
-  private async showInspectionPiece(piece: InspectionPiece, frame = false) {
+  private setNoteSelection(piece: InspectionPiece, point?: T.Vector3) {
+    const bounds = this.inspectionBounds;
+    if (!bounds) return;
+    const anchor = point?.clone() ?? bounds.getCenter(new T.Vector3()), plane = this.inspectionSection?.plane;
+    if (!point && plane && plane.distanceToPoint(anchor) < 0) plane.projectPoint(anchor, anchor);
+    const expressId = piece.format === 'IFC' ? piece.expressId : undefined;
+    const globalId = expressId === undefined ? null
+      : this.view.inspectionIfc?.elements.find((element) => element.expressId === expressId)?.globalId;
+    this.patchInspectionViews({ selection: globalId ? { kind: 'ifc', globalId, point: anchor.toArray() }
+      : { kind: 'point', point: anchor.toArray() }, error: '' });
+  }
+  private async showInspectionPiece(piece: InspectionPiece, frame = false, point?: T.Vector3) {
     const selection = this.inspectionSelection;
     if (!selection) return;
     const selected = this.view.inspectionPiece;
     if (piece.format === 'IFC' && selected?.format === 'IFC' &&
         piece.expressId === selected.expressId && selected.status !== 'unavailable') {
+      if (point) this.setNoteSelection(piece, point);
       if (frame) this.frameInspection(true);
       return;
     }
@@ -929,6 +1123,7 @@ export class Game {
     }
     this.inspectionTarget = piece;
     this.inspectionBounds = bounds;
+    this.setNoteSelection(piece, point);
     if (frame) this.inspection.fit(bounds);
     if (this.view.inspectionIfcNotice) this.patch({ inspectionIfcNotice: '' });
     if (piece.format === 'GLB') {
@@ -959,6 +1154,7 @@ export class Game {
     this.inspectionSelection?.clear();
     this.inspectionTarget = undefined;
     this.inspectionBounds = undefined;
+    this.patchInspectionViews({ selection: null });
     this.patch({ inspectionPiece: null });
   }
   hideInspectionPiece() {
@@ -1107,11 +1303,14 @@ export class Game {
     this.inspectionDetails?.dispose();
     this.inspectionActors = this.inspectionSelection = this.inspectionDetails = undefined;
     this.inspectionSection = undefined;
+    this.noteMarker.hidden = true;
+    this.notePiece = undefined;
     this.patchMinimap({ target: null });
     this.patch({
       inspectionVisibility: 'all', inspectionSection: null, inspectionSectionAxes: [],
       inspectionStyle: 'original', inspectionOpacity: inspectionOpacity.initial,
       inspectionMeasure: initialMeasurement,
+      inspectionViews: initialInspectionViews,
       inspectionIfc: null, inspectionIfcOpen: false, inspectionIfcFilters: allIfc, inspectionIfcNotice: '',
     });
     this.stage.setInspection(false);
@@ -1150,7 +1349,8 @@ export class Game {
     if (this.view.phase === 'playing') this.pause();
     else if (this.view.phase === 'paused') this.resume();
     else if (this.view.phase === 'inspecting') {
-      if (this.measurements?.cancel()) {
+      if (this.view.inspectionViews.picking) this.toggleInspectionNotePoint();
+      else if (this.measurements?.cancel()) {
         this.measurePointer = null;
         this.measureChanged();
       } else if (this.view.minimap.open) this.toggleMinimap();
@@ -1401,6 +1601,7 @@ export class Game {
     if (this.inspectionSelection && (phase === 'inspecting' || phase === 'import')) {
       this.renderInspection();
       this.drawInspectionMeasure();
+      this.drawInspectionNote();
       if (this.firstInspectionFrame && phase === 'inspecting') {
         this.firstInspectionFrame = false;
         performance.mark('explorastruct:inspection-first-frame');
@@ -1529,5 +1730,6 @@ export class Game {
     this.stage.sun.shadow.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
+    this.noteMarker.remove();
   }
 }

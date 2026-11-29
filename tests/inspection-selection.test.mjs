@@ -6,7 +6,7 @@ import { ifcFaceOwner } from '../src/import/ifc-data.ts';
 import { InspectionSection } from '../src/game/inspection-section.ts';
 import { ifcStyleColor, inspectionOpacity } from '../src/game/inspection-styles.ts';
 
-let server, InspectionSelection, measureLengths, formatMeasuredLength;
+let server, InspectionSelection, measureLengths, formatMeasuredLength, InspectionViewStore, inspectionViewKey;
 before(async () => {
   server = await createServer({
     configFile: false,
@@ -16,6 +16,7 @@ before(async () => {
   });
   ({ InspectionSelection } = await server.ssrLoadModule('/src/game/inspection-selection.ts'));
   ({ measureLengths, formatMeasuredLength } = await server.ssrLoadModule('/src/game/inspection-measure.ts'));
+  ({ InspectionViewStore, inspectionViewKey } = await server.ssrLoadModule('/src/game/inspection-views.ts'));
 });
 after(() => server?.close());
 
@@ -41,6 +42,65 @@ function screen(point, view = camera) {
   const pos = point.clone().project(view);
   return { x: 500 * (pos.x + 1), y: 500 * (1 - pos.y), width: 1000, height: 1000, radius: 12 };
 }
+
+test('vistas locais separam conteúdo e escala, conservam apontamentos e lidam com armazenamento indisponível', () => {
+  const values = new Map();
+  const local = () => ({
+    getItem: (key) => values.get(key), setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  });
+  const state = {
+    camera: { preset: 'plan', position: [0, 10, 0], target: [0, 0, 0], aspect: 1, zoom: 1,
+      frame: { min: [-2, 0, -3], max: [2, 2, 3] } },
+    visibility: { hidden: [{ format: 'IFC', expressId: 7 }], isolated: { format: 'IFC', expressId: 8 } },
+    section: { axis: 'y', position: 0.9, inverted: true }, filters: { floor: 12, category: 'IfcSlab' },
+    style: 'ifc', opacity: 45,
+  };
+  const note = { text: 'Revisar a laje', anchor: { kind: 'ifc', globalId: '01teste', point: [0, 1, 0] } };
+  const key = inspectionViewKey('ifc-teste', 0.001);
+  const store = new InspectionViewStore(local);
+  const saved = store.add(key, ' Galeria ', state, note);
+  const reopened = new InspectionViewStore(local);
+  assert.deepEqual(reopened.read(key), [{ id: saved.id, name: 'Galeria', state, note }]);
+  assert.equal(reopened.rename(key, saved.id, ' Reunião ')[0].name, 'Reunião');
+  assert.deepEqual(reopened.read(inspectionViewKey('ifc-teste', 0.01)), []);
+  assert.deepEqual(reopened.read(inspectionViewKey('ifc-outro', 0.001)), []);
+  assert.deepEqual(reopened.remove(key, saved.id), []);
+  assert.equal(values.has(key), false);
+  values.set(key, '[{"id":"antigo","name":"inválido"}]');
+  assert.deepEqual(reopened.read(key), []);
+  const blocked = new InspectionViewStore(() => { throw Error('sem armazenamento'); });
+  assert.equal(blocked.add(key, 'Galeria', state, note), null);
+});
+
+test('uma vista GLB reaplica o índice da malha e da instância em uma nova importação', (t) => {
+  const make = () => {
+    const root = new T.Group();
+    const sheet = new T.Mesh(geometry([[-2, 0]]), material());
+    const instanced = new T.InstancedMesh(geometry([[0, 0]]), material(), 2);
+    instanced.setMatrixAt(0, new T.Matrix4().makeTranslation(0, 0, 1));
+    instanced.setMatrixAt(1, new T.Matrix4().makeTranslation(0, 0, -1));
+    root.add(sheet, instanced);
+    const selection = new InspectionSelection(root);
+    t.after(() => selection.dispose());
+    return selection;
+  };
+  const original = make();
+  original.hide(pick(original, 0, 0));
+  original.isolate(pick(original, 0, 0));
+  const snapshot = JSON.parse(JSON.stringify(original.visibilitySnapshot()));
+  assert.deepEqual(snapshot, {
+    hidden: [{ format: 'GLB', meshIndex: 1, instanceId: 0 }],
+    isolated: { format: 'GLB', meshIndex: 1, instanceId: 1 },
+  });
+  const reopened = make();
+  reopened.restoreVisibilitySnapshot(snapshot);
+  assert.equal(pick(reopened, 0, 0)?.instanceId, 1);
+  assert.equal(pick(reopened, -2, 0), null);
+  assert.equal(reopened.visibility, 'isolated');
+  reopened.restoreVisibility();
+  assert.equal(pick(reopened, 0, 0)?.instanceId, 0);
+});
 
 test('a distância, a projeção horizontal e o desnível usam metros e conservam o sinal', () => {
   const a = new T.Vector3(10, -2, -6), b = new T.Vector3(13, 10, -2);

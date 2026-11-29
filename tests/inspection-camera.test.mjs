@@ -86,3 +86,25 @@ test('a câmera expõe uma cópia serializável da vista, alvo e enquadramento',
   inspection.close();
   assert.equal(inspection.snapshot(), null);
 });
+
+test('a restauração recupera o alvo, o zoom e a projeção ortográfica em tela redimensionada', () => {
+  const inspection = new InspectionCamera();
+  inspection.resize(1000, 500);
+  inspection.open(model);
+  inspection.setPreset('plan');
+  const state = inspection.snapshot();
+  state.target[0] += 8;
+  state.position[0] += 8;
+  state.zoom = 2.4;
+  inspection.setPreset('perspective');
+  inspection.resize(700, 570);
+  inspection.restore(state);
+  const current = inspection.snapshot();
+  assert.equal(current.preset, 'plan');
+  assert.ok(new Vector3(...current.target).distanceTo(new Vector3(...state.target)) < 1e-7);
+  assert.deepEqual(current.frame, state.frame);
+  assert.ok(new Vector3(...current.position).distanceTo(new Vector3(...state.position)) < 1e-7);
+  assert.equal(current.zoom, 2.4);
+  assert.equal(current.aspect, 700 / 570);
+  assert.ok(new Vector3(...state.target).project(inspection.camera).length() < 1);
+});
