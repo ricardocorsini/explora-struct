@@ -11,6 +11,14 @@ export const inspectionPresets = {
   isometric: { label: 'Isométrica', back: [1, 1, 1] },
 } as const;
 export type InspectionPreset = keyof typeof inspectionPresets;
+export interface InspectionCameraState {
+  preset: InspectionPreset;
+  position: T.Vector3Tuple;
+  target: T.Vector3Tuple;
+  zoom: number;
+  aspect: number;
+  frame: { min: T.Vector3Tuple; max: T.Vector3Tuple };
+}
 
 const padding = 1.19;
 const near = 0.001;
@@ -29,6 +37,19 @@ export class InspectionCamera {
 
   get preset() { return this.activePreset; }
   get camera() { return this.preset === 'perspective' ? this.perspective : this.orthographic; }
+
+  snapshot(): InspectionCameraState | null {
+    if (!this.controls) return null;
+    const tuple = (v: T.Vector3): T.Vector3Tuple => [v.x, v.y, v.z];
+    return {
+      preset: this.preset,
+      position: tuple(this.camera.position),
+      target: tuple(this.controls.target),
+      zoom: this.camera.zoom,
+      aspect: this.aspect,
+      frame: { min: tuple(this.frameBounds.min), max: tuple(this.frameBounds.max) },
+    };
+  }
 
   open(bounds: T.Box3) {
     this.modelBounds.copy(bounds);

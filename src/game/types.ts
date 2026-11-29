@@ -3,6 +3,7 @@ import type { Attempt } from './attempts';
 import type { RecordResult } from './records';
 import type { ImportInfo } from '../import/units';
 import type { InspectionPreset } from './inspection-camera';
+import type { InspectionSectionControls, SectionAxis } from './inspection-section';
 import type { InspectionVisibilityState } from './inspection-visibility';
 import type { IfcPieceDetails } from '../import/ifc-data';
 export type Phase =
@@ -30,6 +31,8 @@ export interface View {
   inspectionPreset: InspectionPreset;
   inspectionPiece: InspectionPieceView | null;
   inspectionVisibility: InspectionVisibilityState;
+  inspectionSection: InspectionSectionControls | null;
+  inspectionSectionAxes: readonly SectionAxis[];
   model: string;
   original: boolean;
   complete: number;
@@ -73,6 +76,8 @@ export const initialView: View = {
   inspectionPreset: 'perspective',
   inspectionPiece: null,
   inspectionVisibility: 'all',
+  inspectionSection: null,
+  inspectionSectionAxes: [],
   model: 'Estação Maré',
   original: true,
   complete: 0,

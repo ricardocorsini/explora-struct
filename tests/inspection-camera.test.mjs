@@ -67,3 +67,22 @@ test('o enquadramento aceita limites de uma peça e volta aos limites do modelo'
   inspection.fit();
   assertInFrame(inspection.camera);
 });
+
+test('a câmera expõe uma cópia serializável da vista, alvo e enquadramento', () => {
+  const inspection = new InspectionCamera();
+  assert.equal(inspection.snapshot(), null);
+  inspection.resize(1000, 500);
+  inspection.open(model);
+  inspection.setPreset('plan');
+  const first = inspection.snapshot();
+  assert.equal(first.preset, 'plan');
+  assert.equal(first.aspect, 2);
+  assert.ok(new Vector3(...first.target).distanceTo(center) < 1e-9);
+  assert.deepEqual(first.frame, { min: model.min.toArray(), max: model.max.toArray() });
+  assert.deepEqual(JSON.parse(JSON.stringify(first)), first);
+  inspection.camera.zoom = 2;
+  assert.equal(inspection.snapshot().zoom, 2);
+  assert.equal(first.zoom, 1);
+  inspection.close();
+  assert.equal(inspection.snapshot(), null);
+});

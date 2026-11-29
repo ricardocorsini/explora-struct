@@ -1,10 +1,56 @@
-import { ArrowLeft, BoxSelect, Crosshair, Eye, EyeOff, Focus, FolderOpen, LoaderCircle, MapPin, Ruler, ScanLine, X } from 'lucide-react';
+import { ArrowLeft, BoxSelect, ChevronLeft, ChevronRight, Crosshair, Eye, EyeOff, Focus, FolderOpen, LoaderCircle, MapPin, Ruler, ScanLine, X } from 'lucide-react';
 import type { Game } from './game/game';
 import { inspectionPresets, type InspectionPreset } from './game/inspection-camera';
+import { sectionAxisLabels, sectionSteps, type SectionAxis } from './game/inspection-section';
 import type { InspectionPieceView, View } from './game/types';
 
 const presets = Object.keys(inspectionPresets) as InspectionPreset[];
 const missing = 'Não informado';
+const cutAxes = Object.keys(sectionAxisLabels) as SectionAxis[];
+const cutNudge = 25;
+const metres = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+
+function SectionControls({ game, view }: { game: Game; view: View }) {
+  const cut = view.inspectionSection;
+  const axis = cut?.axis.toUpperCase() ?? '';
+  const side = cut && (cut.axis === 'y' ? (cut.inverted ? 'Acima' : 'Abaixo') :
+    axis + (cut.inverted ? ' maior' : ' menor'));
+  const reading = cut ? axis + ' = ' + metres.format(cut.position) + ' m · ' + side : undefined;
+  return (
+    <div className="inspection-cut" role="group" aria-label="Plano de corte">
+      <span className="micro" aria-hidden="true">Corte</span>
+      {cutAxes.map((key) => (
+        <button type="button" key={key} data-pad disabled={!view.inspectionSectionAxes.includes(key)}
+          aria-pressed={cut?.axis === key} onClick={() => game.setInspectionSection(key)}>
+          {sectionAxisLabels[key]}
+        </button>
+      ))}
+      {cut && (
+        <>
+          <div className="inspection-cut-position">
+            <label htmlFor="inspection-cut-slider">Posição do corte</label>
+            <div className="inspection-cut-track">
+              <button type="button" data-pad disabled={cut.step === 0} aria-label="Recuar plano de corte"
+                onClick={() => game.moveInspectionSection(cut.step - cutNudge)}>
+                <ChevronLeft aria-hidden="true" />
+              </button>
+              <input id="inspection-cut-slider" type="range" min={0} max={sectionSteps} step={1}
+                value={cut.step} aria-valuetext={reading}
+                onChange={(event) => game.moveInspectionSection(event.currentTarget.valueAsNumber)} />
+              <button type="button" data-pad disabled={cut.step === sectionSteps} aria-label="Avançar plano de corte"
+                onClick={() => game.moveInspectionSection(cut.step + cutNudge)}>
+                <ChevronRight aria-hidden="true" />
+              </button>
+            </div>
+            <output htmlFor="inspection-cut-slider">{reading}</output>
+          </div>
+          <button type="button" data-pad onClick={() => game.invertInspectionSection()}>Inverter lado</button>
+          <button type="button" data-pad onClick={() => game.clearInspectionSection()}>Desativar corte</button>
+        </>
+      )}
+    </div>
+  );
+}
 
 function PieceCard({ piece, game, isolated }: { piece: InspectionPieceView; game: Game; isolated: boolean }) {
   const details = piece.format === 'IFC' && piece.status === 'ready' ? piece.details : null;
@@ -160,6 +206,7 @@ export function InspectionPanel({ game, view, onPick }: { game: Game; view: View
               view.inspectionVisibility === 'hidden' ? 'Há peças ocultas' : ''}
           </span>
         </div>
+        <SectionControls game={game} view={view} />
       </header>
       {view.inspectionPiece && (
         <PieceCard

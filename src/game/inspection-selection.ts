@@ -79,7 +79,9 @@ export class InspectionSelection {
   restoreVisibility() { this.filters.restore(); }
   withUnfilteredModel<T>(work: () => T): T { return this.filters.withUnfilteredModel(work); }
 
-  pick(x: number, y: number, camera: T.PerspectiveCamera | T.OrthographicCamera): InspectionPiece | null {
+  pick(
+    x: number, y: number, camera: T.PerspectiveCamera | T.OrthographicCamera, cut?: T.Plane | null,
+  ): InspectionPiece | null {
     const meshes = [...this.filters.pickProxies()];
     this.root.updateWorldMatrix(true, true);
     this.root.traverseVisible((obj) => {
@@ -89,6 +91,7 @@ export class InspectionSelection {
     this.ray.layers.mask = camera.layers.mask;
     this.ray.setFromCamera(this.ndc.set(x, y), camera);
     for (const hit of this.ray.intersectObjects(meshes, false)) {
+      if (cut && cut.distanceToPoint(hit.point) < 0) continue;
       const mesh = hit.object as T.Mesh;
       const material = Array.isArray(mesh.material) ? mesh.material[hit.face?.materialIndex ?? 0] : mesh.material;
       const depth = -this.pointInView.copy(hit.point).applyMatrix4(camera.matrixWorldInverse).z;
