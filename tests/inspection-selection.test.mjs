@@ -181,6 +181,34 @@ test('ocultar na frente limpa o destaque e permite selecionar atrás sem ocultar
   assert.equal(pick(selection, 0, 0)?.expressId, 31);
 });
 
+test('o filtro por conjunto IFC é visível e selecionável, sem substituir a ocultação manual', () => {
+  const root = new T.Group();
+  const mesh = new T.Mesh(geometry([[-2, 0], [0, 0], [2, 0]]), material());
+  root.add(mesh);
+  const originalMaterial = mesh.material;
+  const selection = new InspectionSelection(root, new Map([[mesh, Uint32Array.of(0, 11, 1, 22, 2, 33)]]));
+  selection.filterIfc(new Set([22, 33]));
+  assert.equal(selection.visibility, 'all');
+  assert.equal(pick(selection, -2, 0), null);
+  assert.equal(pick(selection, 0, 0)?.expressId, 22);
+  assert.equal(selection.ifcPiece(11)?.expressId, 11);
+  assert.equal(selection.show(selection.ifcPiece(11)).isEmpty(), true);
+  assert.deepEqual(mesh.geometry.groups, [{ start: 3, count: 6, materialIndex: 0 }]);
+  selection.hide(selection.ifcPiece(22));
+  assert.equal(pick(selection, 0, 0), null);
+  selection.restoreVisibility();
+  assert.equal(pick(selection, -2, 0), null);
+  assert.equal(pick(selection, 0, 0)?.expressId, 22);
+  selection.withUnfilteredModel(() => assert.equal(mesh.material, originalMaterial));
+  assert.deepEqual(mesh.geometry.groups, [{ start: 3, count: 6, materialIndex: 0 }]);
+  selection.filterIfc(new Set());
+  assert.equal(mesh.layers.mask, 0);
+  selection.dispose();
+  assert.equal(mesh.layers.mask, 1);
+  assert.equal(mesh.material, originalMaterial);
+  assert.equal(pick(selection, -2, 0)?.expressId, 11);
+});
+
 test('ocultar uma malha GLB não equivale a ocultar suas filhas e preserva as camadas do arquivo', (t) => {
   const root = new T.Group();
   const parent = new T.Mesh(geometry([[0, 0]]), material());

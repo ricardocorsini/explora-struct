@@ -5,7 +5,8 @@ import type { ImportInfo } from '../import/units';
 import type { InspectionPreset } from './inspection-camera';
 import type { InspectionSectionControls, SectionAxis } from './inspection-section';
 import type { InspectionVisibilityState } from './inspection-visibility';
-import type { IfcPieceDetails } from '../import/ifc-data';
+import type { IfcPieceDetails, IfcSpatialIndex } from '../import/ifc-data';
+import { allIfc, type IfcFilters } from './ifc-tree';
 export type Phase =
   'pilots' | 'import' | 'loading' | 'menu' | 'playing' | 'paused' | 'inspecting' | 'won' | 'lost' | 'placing' | 'fatal';
 export type Mode = 'game' | 'tour';
@@ -31,6 +32,10 @@ export interface View {
   inspectionPreset: InspectionPreset;
   inspectionPiece: InspectionPieceView | null;
   inspectionVisibility: InspectionVisibilityState;
+  inspectionIfc: IfcSpatialIndex | null;
+  inspectionIfcOpen: boolean;
+  inspectionIfcFilters: IfcFilters;
+  inspectionIfcNotice: string;
   inspectionSection: InspectionSectionControls | null;
   inspectionSectionAxes: readonly SectionAxis[];
   model: string;
@@ -76,6 +81,10 @@ export const initialView: View = {
   inspectionPreset: 'perspective',
   inspectionPiece: null,
   inspectionVisibility: 'all',
+  inspectionIfc: null,
+  inspectionIfcOpen: false,
+  inspectionIfcFilters: allIfc,
+  inspectionIfcNotice: '',
   inspectionSection: null,
   inspectionSectionAxes: [],
   model: 'Estação Maré',

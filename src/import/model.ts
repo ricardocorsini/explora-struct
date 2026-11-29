@@ -4,7 +4,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as T from 'three';
 import { releaseObject } from '../game/art';
 import { MAX_BYTES, modelFormat, type ImportInfo } from './units';
-import type { IfcMessage, IfcPieceDetails, IfcRequest } from './ifc-data';
+import type { IfcMessage, IfcPieceDetails, IfcRequest, IfcSpatialIndex } from './ifc-data';
 import { modelFingerprint } from './fingerprint';
 
 const draco = new DRACOLoader()
@@ -51,6 +51,7 @@ export interface PreparedModel {
   info: ImportInfo;
   original: boolean;
   ifcFaceOwners?: ReadonlyMap<T.Mesh, Uint32Array>;
+  ifcSpatial?: IfcSpatialIndex;
 }
 const createIfcWorker = () => new Worker(new URL('./ifc.worker.ts', import.meta.url), { type: 'module' });
 
@@ -152,11 +153,13 @@ export async function prepareModel(
     throw Error('O limite por arquivo é de 64 MiB. Exporte uma parte menor da estrutura.');
   let content: T.Group | undefined, modelId: string;
   let ifcFaceOwners: Map<T.Mesh, Uint32Array> | undefined;
+  let ifcSpatial: IfcSpatialIndex | undefined;
   const info: ImportInfo = { filename, format, declared: null, dimensions: null, choice: null };
   try {
     if (format === 'IFC' && file) {
       const data = await readIfc(file, signal, progress);
       modelId = data.modelId;
+      ifcSpatial = data.spatial;
       info.schema = data.schema;
       info.declared = data.unit;
       info.choice = data.unit ? 'file' : null;
@@ -206,7 +209,7 @@ export async function prepareModel(
     if (bounds.isEmpty() || !Number.isFinite(size.length()))
       throw Error('O arquivo não tem uma geometria 3D com dimensões válidas.');
     info.dimensions = [size.x, size.z, size.y];
-    return { content, bounds, info, original: !file, sourceFile: file, modelId, ifcFaceOwners };
+    return { content, bounds, info, original: !file, sourceFile: file, modelId, ifcFaceOwners, ifcSpatial };
   } catch (err) {
     if (content) releaseObject(content);
     throw err;

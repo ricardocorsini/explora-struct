@@ -19,7 +19,7 @@ import { Matrix3, Matrix4, Vector3 } from 'three';
 import { MAX_TRIANGLES, type LengthUnit } from './units';
 import type { IfcBatch, IfcMessage, IfcRequest } from './ifc-data';
 import { modelFingerprint } from './fingerprint';
-import { readIfcPiece } from './ifc-details';
+import { readIfcPiece, readIfcSpatialIndex } from './ifc-details';
 
 const worker = self as unknown as DedicatedWorkerGlobalScope;
 const post = (message: IfcMessage, transfers: Transferable[] = []) =>
@@ -272,10 +272,15 @@ async function sendGeometry(file: File) {
       /* Referência de unidade incompleta: o menu oferece a seleção manual. */
     }
     const batches = tessellate(api, model);
+    post({ type: 'progress', text: 'Organizando pavimentos e categorias IFC…' });
+    const ids = new Set<number>();
+    for (const { faceOwners } of batches)
+      for (let i = 1; i < faceOwners.length; i += 2) ids.add(faceOwners[i]);
+    const spatial = readIfcSpatialIndex(api, model, ids);
     const transfers = batches.flatMap(
       (b) => [b.positions.buffer, b.normals.buffer, b.indices.buffer, b.faceOwners.buffer] as ArrayBuffer[],
     );
-    post({ type: 'ready', batches, schema, unit, modelId }, transfers);
+    post({ type: 'ready', batches, schema, unit, modelId, spatial }, transfers);
   } catch (err) {
     post({
       type: 'error',

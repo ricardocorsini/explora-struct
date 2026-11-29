@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright';
@@ -123,6 +124,11 @@ function facadeAndInterior() {
 const pieceCard = (page) => page.getByRole('complementary', { name: 'Ficha da peça' });
 const cutSlider = (page) => page.getByRole('slider', { name: 'Posição do corte' });
 const inspectionCanvas = (page) => page.locator('main.inspecting canvas');
+const ifcBrowser = (page) => page.getByRole('complementary', { name: 'Pavimentos e categorias IFC' });
+const ifcFloor = (page) => ifcBrowser(page).getByLabel('Pavimento IFC', { exact: true });
+const ifcCategory = (page) => ifcBrowser(page).getByLabel('Categoria IFC', { exact: true });
+const ifcSearch = (page) => ifcBrowser(page).getByRole('searchbox');
+const storeyWalk = (page) => button(ifcBrowser(page), 'Começar passeio neste pavimento');
 const paint = (page) => page.evaluate(() => new Promise((resolve) =>
   requestAnimationFrame(() => requestAnimationFrame(resolve))));
 async function selectAt(page, x, y) {
@@ -194,6 +200,72 @@ test('um GLB sem piso continua renderizado e orbitável após a tentativa de cam
   assert.ok(kickoff.startTime > scene.startTime + scene.duration);
   assert.deepEqual(errors, []);
   t.diagnostic(`GLB sem piso · confirmação até o quadro ${scene.duration.toFixed(1)} ms · física só na tentativa de Passeio a pé`);
+});
+
+test('a árvore IFC filtra lajes da Galeria, seleciona por GlobalId e inicia o Passeio no piso escolhido', async (t) => {
+  const { page, requests, errors } = await openPage(t);
+  await importFile(page, pavilion);
+  await firstInspection(page);
+  await button(page, 'Pavimentos IFC').click();
+  await ifcFloor(page).selectOption({ label: 'Galeria' });
+  await ifcCategory(page).selectOption('IfcSlab');
+  const search = ifcSearch(page);
+  await search.fill('laje da galeriX');
+  await search.press('End');
+  await search.press('ArrowLeft');
+  await search.press('Delete');
+  await search.press('a');
+  assert.equal(await search.inputValue(), 'laje da galeria');
+  await search.fill('0g7SjnhIHF6RUnTr$dOQ2P');
+  const slab = ifcBrowser(page).getByRole('button', { name: /Laje da galeria/ });
+  await slab.click();
+  await expectPiece(page, 'Laje da galeria');
+  await pieceCard(page).getByText('Galeria', { exact: true }).waitFor();
+  assert.equal(await slab.getAttribute('aria-pressed'), 'true');
+  assert.equal(await ifcBrowser(page).getByRole('button', { name: /Laje do térreo/ }).count(), 0);
+  await checkCold(page, requests);
+
+  await storeyWalk(page).click();
+  await page.locator('main.playing .hud-top').waitFor();
+  const gallery = (await entries(page, 'ifc-storey-spawn')).at(-1).detail;
+  assert.equal(gallery.storeyId, 24);
+  assert.ok(Math.abs(gallery.spawn[1] - 3.422) < 0.02, 'deve começar na laje superior, em metros');
+  assert.deepEqual((await entries(page, 'physics-ready')).at(-1).detail.spawn, gallery.spawn);
+
+  await page.keyboard.press('i');
+  await button(page, 'Voltar ao personagem').waitFor();
+  await button(page, 'Pavimentos IFC').click();
+  await ifcFloor(page).selectOption({ label: 'Térreo' });
+  await ifcCategory(page).selectOption('IfcColumn');
+  await storeyWalk(page).click();
+  await page.locator('main.playing .hud-top').waitFor();
+  const ground = (await entries(page, 'ifc-storey-spawn')).at(-1).detail;
+  assert.equal(ground.storeyId, 22);
+  assert.ok(ground.spawn[1] >= 0 && ground.spawn[1] < 0.5, 'filtro de pilares não remove a laje da física');
+  assert.equal((await entries(page, 'physics-ready')).length, 1);
+  assert.equal((await entries(page, 'model-import-start')).length, 1);
+  assert.deepEqual(errors, []);
+  t.diagnostic(`Pavilhão · Galeria y=${gallery.spawn[1].toFixed(3)} m · Térreo y=${ground.spawn[1].toFixed(3)} m · física e modelo reaproveitados`);
+});
+
+test('peça sem vínculo fica em Sem pavimento e não vira piso de outro andar', async (t) => {
+  const { page, errors } = await openPage(t);
+  const source = readFileSync(pavilion, 'utf8').replace(/^#(?:64|87)=.*;\r?\n/gm, '');
+  await importFile(page, { name: 'pavilhao-sem-pavimentos.ifc', mimeType: 'application/x-step', buffer: Buffer.from(source) });
+  await firstInspection(page);
+  await button(page, 'Pavimentos IFC').click();
+  await ifcFloor(page).selectOption({ label: 'Galeria' });
+  await storeyWalk(page).click();
+  await page.getByRole('alert').getByText(/Galeria.*não tem um piso associado/).waitFor();
+  await inspectionCanvas(page).waitFor();
+  assert.equal((await entries(page, 'ifc-storey-spawn')).length, 0);
+  await ifcFloor(page).selectOption({ label: 'Sem pavimento' });
+  await ifcSearch(page).fill('laje da galeria');
+  await ifcBrowser(page).getByRole('button', { name: /Laje da galeria/ }).click();
+  await expectPiece(page, 'Laje da galeria');
+  await pieceCard(page).getByText('Sem pavimento', { exact: true }).waitFor();
+  assert.equal(await storeyWalk(page).count(), 0);
+  assert.deepEqual(errors, []);
 });
 
 test('a Estação Maré mantém a prévia, escolha de personagem e Desafio com física sob demanda', async (t) => {

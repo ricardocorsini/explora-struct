@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { before, test } from 'node:test';
 import { IfcAPI, LogLevel } from 'web-ifc';
-import { readIfcPiece } from '../src/import/ifc-details.ts';
+import { readIfcPiece, readIfcSpatialIndex } from '../src/import/ifc-details.ts';
+import { allIfc, ifcCategories, ifcHierarchy, orderedStoreys } from '../src/game/ifc-tree.ts';
 
 const fixture = readFileSync(new URL('../public/modelos/pavilhao-de-concreto.ifc', import.meta.url), 'utf8');
 const api = new IfcAPI();
@@ -51,4 +52,39 @@ test('a ficha junta conjuntos do elemento, propriedades do tipo e quantidades de
     'Dados de tipo': [{ name: 'Referencia', value: 'T-25' }],
     Quantidades: [{ name: 'Comprimento bruto', value: '2800 mm' }],
   });
+});
+
+test('o índice contém os pavimentos e classes declarados e a busca não depende de acentos', (t) => {
+  const index = readIfcSpatialIndex(api, model(t), [62, 85, 131, 245, 264]);
+  assert.deepEqual(orderedStoreys(index), [
+    { expressId: 22, name: 'Térreo', elevation: 0 },
+    { expressId: 24, name: 'Galeria', elevation: 3200 },
+  ]);
+  assert.deepEqual(index.elements.find(({ expressId }) => expressId === 85), {
+    expressId: 85, storeyId: 24, ifcClass: 'IfcSlab', name: 'Laje da galeria',
+    globalId: '0g7SjnhIHF6RUnTr$dOQ2P',
+  });
+  assert.deepEqual(ifcCategories(index, 22), ['IfcSlab', 'IfcColumn']);
+  assert.deepEqual(ifcCategories(index, 24), ['IfcSlab', 'IfcBeam']);
+  assert.deepEqual(ifcHierarchy(index, { floor: 24, category: 'IfcSlab' }, '0G7SJNHIHF6RUNTR$DOQ2P'), [
+    { storeyId: 24, categories: [{ category: 'IfcSlab', elements: [index.elements[1]] }] },
+  ]);
+  assert.deepEqual(ifcHierarchy(index, allIfc, 'laje do terreo')[0].categories[0].elements, [index.elements[0]]);
+  assert.deepEqual(ifcHierarchy(index, { floor: 24, category: 'IfcBeam' }, 'laje'), []);
+});
+
+test('segue contenção em espaço, agregação e aninhamento sem confundir referência com contenção', (t) => {
+  const extra = [
+    "#501=IFCSPACE('00aaaaaaaaaaaaaaaaaaaa',#23,'Sala',$,$,$,$,$,.ELEMENT.,$,$);",
+    "#502=IFCRELAGGREGATES('01aaaaaaaaaaaaaaaaaaaa',#23,$,$,#24,(#501));",
+    "#503=IFCRELCONTAINEDINSPATIALSTRUCTURE('02aaaaaaaaaaaaaaaaaaaa',#23,$,$,(#245),#501);",
+    "#504=IFCRELNESTS('03aaaaaaaaaaaaaaaaaaaa',#23,$,$,#245,(#85));",
+    "#505=IFCRELREFERENCEDINSPATIALSTRUCTURE('04aaaaaaaaaaaaaaaaaaaa',#23,$,$,(#264),#24);",
+  ].join('\n');
+  const extended = fixture.replace(/^#87=.*;\r?\n/m, '')
+    .replace(/ENDSEC;\s*END-ISO-10303-21;/, extra + '\nENDSEC;\nEND-ISO-10303-21;');
+  const index = readIfcSpatialIndex(api, model(t, extended), [85, 245, 264, 62]);
+  assert.deepEqual(index.elements.map(({ storeyId }) => storeyId), [24, 24, null, 22]);
+  assert.deepEqual(ifcHierarchy(index, { floor: 'unassigned', category: null }, '')[0].categories[0].elements,
+    [index.elements[2]]);
 });

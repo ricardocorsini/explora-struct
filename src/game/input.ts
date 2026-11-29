@@ -105,9 +105,10 @@ export class Input {
             phase !== 'placing' &&
             ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)
           ) {
-            const target = e.target as HTMLInputElement | null;
-            // Um slider da inspeção trata as setas nativamente.
-            if (phase === 'inspecting' && target?.nodeName === 'INPUT' && target.type === 'range') return;
+            const target = e.target;
+            // Os campos e o controle do corte tratam as setas nativamente.
+            if (phase === 'inspecting' && target instanceof HTMLElement &&
+                target.closest('input, textarea, select')) return;
             e.preventDefault();
             this.focusStep(e.code === 'ArrowUp' || e.code === 'ArrowLeft' ? -1 : 1);
           }
