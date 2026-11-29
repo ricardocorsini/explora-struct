@@ -51,6 +51,10 @@ async function openPage(t) {
   const requests = [], errors = [];
   page.on('request', (request) => { requests.push(new URL(request.url()).pathname); });
   page.on('pageerror', (err) => { errors.push(err.message); });
+  page.on('console', (message) => {
+    if (message.type() === 'error' && /THREE\.WebGLProgram|Shader Error/i.test(message.text()))
+      errors.push(message.text());
+  });
   await page.goto(address);
   await button(page, 'Jogar').waitFor();
   return { page, requests, errors };
@@ -107,7 +111,7 @@ function wallWithoutFloor() {
   const { doc, binary } = wallData();
   return glbPayload('parede-sem-piso.glb', doc, binary);
 }
-function facadeAndInterior() {
+function facadeAndInterior(instanced = false) {
   const { doc, binary } = wallData();
   doc.nodes = [
     { mesh: 0, name: 'Fachada', translation: [0, 0, 2] },
@@ -119,7 +123,15 @@ function facadeAndInterior() {
   doc.materials = [[0.85, 0.12, 0.08, 1], [0.06, 0.42, 0.86, 1]].map((baseColorFactor) => ({
     doubleSided: true, pbrMetallicRoughness: { baseColorFactor, roughnessFactor: 1, metallicFactor: 0 },
   }));
-  return glbPayload('fachada-e-interior.glb', doc, binary);
+  if (!instanced) return glbPayload('fachada-e-interior.glb', doc, binary);
+  const translations = Buffer.alloc(2 * 3 * 4);
+  [-3, 0, 0, 3, 0, 0].forEach((value, i) => translations.writeFloatLE(value, i * 4));
+  doc.extensionsUsed = ['EXT_mesh_gpu_instancing'];
+  doc.nodes[2].extensions = { EXT_mesh_gpu_instancing: { attributes: { TRANSLATION: doc.accessors.length } } };
+  doc.accessors.push({ bufferView: doc.bufferViews.length, componentType: 5126, count: 2, type: 'VEC3' });
+  doc.bufferViews.push({ buffer: 0, byteOffset: binary.length, byteLength: translations.length });
+  doc.buffers[0].byteLength += translations.length;
+  return glbPayload('fachada-e-interior-instanciado.glb', doc, Buffer.concat([binary, translations]));
 }
 const pieceCard = (page) => page.getByRole('complementary', { name: 'Ficha da peça' });
 const cutSlider = (page) => page.getByRole('slider', { name: 'Posição do corte' });
@@ -129,6 +141,7 @@ const ifcFloor = (page) => ifcBrowser(page).getByLabel('Pavimento IFC', { exact:
 const ifcCategory = (page) => ifcBrowser(page).getByLabel('Categoria IFC', { exact: true });
 const ifcSearch = (page) => ifcBrowser(page).getByRole('searchbox');
 const storeyWalk = (page) => button(ifcBrowser(page), 'Começar passeio neste pavimento');
+const opacitySlider = (page) => page.getByRole('slider', { name: 'Opacidade do modelo' });
 const paint = (page) => page.evaluate(() => new Promise((resolve) =>
   requestAnimationFrame(() => requestAnimationFrame(resolve))));
 async function selectAt(page, x, y) {
@@ -142,6 +155,10 @@ async function expectPiece(page, name) {
 async function moveCutTo(slider, ratio) {
   const box = await slider.boundingBox();
   await slider.click({ position: { x: box.width * ratio, y: box.height / 2 } });
+}
+async function canvasImage(page) {
+  await paint(page);
+  return inspectionCanvas(page).screenshot();
 }
 
 test('o IFC do pavilhão aparece antes da física e entra no Passeio com escala e piso válidos', async (t) => {
@@ -265,6 +282,82 @@ test('peça sem vínculo fica em Sem pavimento e não vira piso de outro andar',
   await expectPiece(page, 'Laje da galeria');
   await pieceCard(page).getByText('Sem pavimento', { exact: true }).waitFor();
   assert.equal(await storeyWalk(page).count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('os quatro estilos do IFC preservam a laje selecionada, o filtro e o plano de corte', async (t) => {
+  const { page, requests, errors } = await openPage(t);
+  await importFile(page, pavilion);
+  await firstInspection(page);
+  await button(page, 'Pavimentos IFC').click();
+  await ifcFloor(page).selectOption({ label: 'Galeria' });
+  await ifcCategory(page).selectOption('IfcSlab');
+  const slab = ifcBrowser(page).getByRole('button', { name: /Laje da galeria/ });
+  await slab.click();
+  await expectPiece(page, 'Laje da galeria');
+  const beforeCut = await canvasImage(page);
+  await button(page, 'Vertical Z').click();
+  await expectPiece(page, 'Laje da galeria');
+  const cutValue = await cutSlider(page).getAttribute('aria-valuetext');
+  const original = await canvasImage(page);
+  assert.ok(!beforeCut.equals(original), 'a geometria sofreu um corte visível na tela');
+  const frames = [original];
+  for (const style of ['Arestas', 'Cores por classe IFC', 'Transparência', 'Materiais originais']) {
+    await button(page, style).click();
+    assert.equal(await button(page, style).getAttribute('aria-pressed'), 'true');
+    assert.equal(await ifcFloor(page).inputValue(), '24');
+    assert.equal(await ifcCategory(page).inputValue(), 'IfcSlab');
+    assert.equal(await slab.getAttribute('aria-pressed'), 'true');
+    await expectPiece(page, 'Laje da galeria');
+    assert.equal(await cutSlider(page).getAttribute('aria-valuetext'), cutValue);
+    if (style === 'Cores por classe IFC') {
+      const legend = page.getByText('Legenda IFC', { exact: true });
+      await legend.click();
+      await page.getByRole('list', { name: 'Cores das classes IFC' }).getByText('Lajes · IfcSlab').waitFor();
+      await legend.click();
+    }
+    const next = await canvasImage(page);
+    if (style === 'Materiais originais') assert.ok(original.equals(next), 'os materiais originais devem voltar sem alterar a vista');
+    else {
+      assert.ok(frames.every((image) => !image.equals(next)), 'o estilo deve mudar o quadro, não só o botão');
+      frames.push(next);
+    }
+  }
+  await checkCold(page, requests);
+  assert.deepEqual(errors, []);
+});
+
+test('GLB mantém as instâncias, ajusta a transparência e recupera a imagem dos materiais originais', async (t) => {
+  const { page, errors } = await openPage(t);
+  await importFile(page, facadeAndInterior(true));
+  await firstInspection(page);
+  assert.equal(await button(page, 'Cores por classe IFC').isDisabled(), true);
+  await button(page, 'Frontal').click();
+  await selectAt(page, 0.5, 0.5);
+  await expectPiece(page, 'Fachada');
+  const original = await canvasImage(page);
+  await button(page, 'Arestas').click();
+  assert.ok(!original.equals(await canvasImage(page)), 'arestas visíveis no GLB');
+  await expectPiece(page, 'Fachada');
+  await button(page, 'Transparência').click();
+  const slider = opacitySlider(page);
+  const first = await canvasImage(page);
+  await slider.press('ArrowLeft');
+  assert.equal(await slider.inputValue(), '44');
+  await slider.press('Home');
+  assert.equal(await slider.getAttribute('aria-valuetext'), '15%');
+  assert.ok(!first.equals(await canvasImage(page)), 'a mudança de opacidade aparece no cenário');
+  await expectPiece(page, 'Fachada');
+  await slider.press('End');
+  assert.equal(await slider.getAttribute('aria-valuetext'), '100%');
+  assert.ok(original.equals(await canvasImage(page)));
+  await button(page, 'Materiais originais').click();
+  assert.ok(original.equals(await canvasImage(page)));
+  // Reabrir a inspeção não carrega o estilo da sessão anterior.
+  await button(page, 'Arestas').click();
+  await button(page, 'Voltar ao menu').click();
+  await button(page, 'Inspecionar modelo').click();
+  assert.equal(await button(page, 'Materiais originais').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(errors, []);
 });
 

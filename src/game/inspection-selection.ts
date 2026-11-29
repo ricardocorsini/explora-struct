@@ -1,5 +1,7 @@
 import * as T from 'three';
-import { ifcFaceOwner } from '../import/ifc-data';
+import { ifcFaceOwner, type IfcSpatialIndex } from '../import/ifc-data';
+import { InspectionAppearance } from './inspection-appearance';
+import type { InspectionStyle } from './inspection-styles';
 import { InspectionVisibility, triangleCount, type InspectionKey } from './inspection-visibility';
 
 type PieceSlice = { mesh: T.Mesh; first?: number; end?: number; instanceId?: number };
@@ -29,6 +31,7 @@ export class InspectionSelection {
   readonly highlight = new T.Group();
   readonly objects = new T.Group();
   private readonly filters: InspectionVisibility;
+  private readonly appearance: InspectionAppearance;
   private highlighted?: InspectionPiece;
   private readonly ray = new T.Raycaster();
   private readonly ndc = new T.Vector2();
@@ -51,9 +54,11 @@ export class InspectionSelection {
     private readonly root: T.Object3D,
     private readonly ifcOwners?: ReadonlyMap<T.Mesh, Uint32Array>,
     extras?: readonly T.Object3D[],
+    ifcSpatial?: IfcSpatialIndex,
   ) {
     this.filters = new InspectionVisibility(root, ifcOwners, extras);
-    this.objects.add(this.highlight, this.filters.objects);
+    this.appearance = new InspectionAppearance(() => this.meshes(), ifcOwners, ifcSpatial);
+    this.objects.add(this.highlight, this.filters.objects, this.appearance.lines);
     for (const [mesh, owners] of ifcOwners ?? []) {
       for (let i = 0; i < owners.length; i += 2) {
         const id = owners[i + 1], slices = this.byElement.get(id) ?? [];
@@ -73,29 +78,52 @@ export class InspectionSelection {
 
   allows(piece: InspectionPiece) { return this.filters.allows(piece); }
 
-  filterIfc(ids?: ReadonlySet<number>) { this.filters.filterIfc(ids); }
+  setStyle(mode: InspectionStyle) { return this.appearance.setStyle(mode); }
+  setOpacity(percent: number) { return this.appearance.setOpacity(percent); }
+  withAppearance<T>(draw: () => T): T { return this.appearance.render(draw); }
+
+  filterIfc(ids?: ReadonlySet<number>) {
+    this.filters.filterIfc(ids);
+    this.appearance.invalidate();
+  }
 
   hide(piece: InspectionPiece) {
     this.filters.hide(piece);
+    this.appearance.invalidate();
     if (this.highlighted && !this.filters.allows(this.highlighted)) this.clear();
   }
 
   isolate(piece: InspectionPiece) {
     this.filters.isolate(piece);
+    this.appearance.invalidate();
     if (this.highlighted && !this.filters.allows(this.highlighted)) this.clear();
   }
 
-  restoreVisibility() { this.filters.restore(); }
-  withUnfilteredModel<T>(work: () => T): T { return this.filters.withUnfilteredModel(work); }
+  restoreVisibility() {
+    this.filters.restore();
+    this.appearance.invalidate();
+  }
+  withUnfilteredModel<T>(work: () => T): T {
+    try {
+      return this.filters.withUnfilteredModel(work);
+    } finally {
+      this.appearance.invalidate();
+    }
+  }
+
+  private meshes() {
+    const meshes = [...this.filters.pickProxies()];
+    this.root.updateWorldMatrix(true, true);
+    this.root.traverseVisible((obj) => {
+      if (obj instanceof T.Mesh && obj.layers.mask && triangleCount(obj)) meshes.push(obj);
+    });
+    return meshes;
+  }
 
   pick(
     x: number, y: number, camera: T.PerspectiveCamera | T.OrthographicCamera, cut?: T.Plane | null,
   ): InspectionPiece | null {
-    const meshes = [...this.filters.pickProxies()];
-    this.root.updateWorldMatrix(true, true);
-    this.root.traverseVisible((obj) => {
-      if (obj instanceof T.Mesh && triangleCount(obj)) meshes.push(obj);
-    });
+    const meshes = this.meshes();
     camera.updateMatrixWorld();
     this.ray.layers.mask = camera.layers.mask;
     this.ray.setFromCamera(this.ndc.set(x, y), camera);
@@ -164,6 +192,7 @@ export class InspectionSelection {
 
   dispose() {
     this.clear();
+    this.appearance.dispose();
     this.filters.dispose();
     this.objects.removeFromParent();
     this.material.dispose();
