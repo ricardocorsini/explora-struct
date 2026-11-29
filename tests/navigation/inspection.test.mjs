@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright';
+import { BoxGeometry } from 'three';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const pavilion = fileURLToPath(new URL('../../public/modelos/pavilhao-de-concreto.ifc', import.meta.url));
@@ -133,6 +134,35 @@ function facadeAndInterior(instanced = false) {
   doc.buffers[0].byteLength += translations.length;
   return glbPayload('fachada-e-interior-instanciado.glb', doc, Buffer.concat([binary, translations]));
 }
+function beamClearance() {
+  const shape = new BoxGeometry(1, 1, 1);
+  const positions = Buffer.from(shape.getAttribute('position').array.buffer);
+  const normals = Buffer.from(shape.getAttribute('normal').array.buffer);
+  const indices = Buffer.from(shape.index.array.buffer);
+  const binary = Buffer.concat([positions, normals, indices]);
+  const doc = {
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0, 1] }],
+    nodes: [
+      { name: 'Piso do ensaio', mesh: 0, scale: [600, 20, 200], translation: [0, 10, 0] },
+      { name: 'Viga do ensaio', mesh: 0, scale: [400, 20, 200], translation: [0, 330, 0] },
+    ],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, material: 0 }] }],
+    materials: [{ doubleSided: true, pbrMetallicRoughness: { baseColorFactor: [0.47, 0.59, 0.57, 1] } }],
+    buffers: [{ byteLength: binary.length }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: positions.length, target: 34962 },
+      { buffer: 0, byteOffset: positions.length, byteLength: normals.length, target: 34962 },
+      { buffer: 0, byteOffset: positions.length + normals.length, byteLength: indices.length, target: 34963 },
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 24, type: 'VEC3', min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] },
+      { bufferView: 1, componentType: 5126, count: 24, type: 'VEC3' },
+      { bufferView: 2, componentType: 5123, count: 36, type: 'SCALAR' },
+    ],
+  };
+  shape.dispose();
+  return glbPayload('ensaio-altura-livre-cm.glb', doc, binary);
+}
 const pieceCard = (page) => page.getByRole('complementary', { name: 'Ficha da peça' });
 const cutSlider = (page) => page.getByRole('slider', { name: 'Posição do corte' });
 const inspectionCanvas = (page) => page.locator('main.inspecting canvas');
@@ -142,6 +172,9 @@ const ifcCategory = (page) => ifcBrowser(page).getByLabel('Categoria IFC', { exa
 const ifcSearch = (page) => ifcBrowser(page).getByRole('searchbox');
 const storeyWalk = (page) => button(ifcBrowser(page), 'Começar passeio neste pavimento');
 const opacitySlider = (page) => page.getByRole('slider', { name: 'Opacidade do modelo' });
+const measurePanel = (page) => page.getByRole('complementary', { name: 'Medição', exact: true });
+const measureResult = (page, id = 1) => measurePanel(page).getByRole('article', { name: 'Medida ' + id });
+const previewKind = (page, kind) => page.locator('.measure-hover[data-snap=' + kind + ']');
 const paint = (page) => page.evaluate(() => new Promise((resolve) =>
   requestAnimationFrame(() => requestAnimationFrame(resolve))));
 async function selectAt(page, x, y) {
@@ -159,6 +192,20 @@ async function moveCutTo(slider, ratio) {
 async function canvasImage(page) {
   await paint(page);
   return inspectionCanvas(page).screenshot();
+}
+async function orthoCoords(page, width, height) {
+  await paint(page);
+  const rect = await inspectionCanvas(page).boundingBox();
+  const scale = Math.min(rect.width / width, rect.height / height) / 1.19;
+  return (x, y, dx = 0, dy = 0) => ({
+    x: rect.x + rect.width / 2 + x * scale + dx,
+    y: rect.y + rect.height / 2 - y * scale + dy,
+  });
+}
+async function markAt(page, { x, y }, kind) {
+  await page.mouse.move(x, y);
+  await previewKind(page, kind).waitFor({ state: 'visible' });
+  await page.mouse.click(x, y);
 }
 
 test('o IFC do pavilhão aparece antes da física e entra no Passeio com escala e piso válidos', async (t) => {
@@ -359,6 +406,61 @@ test('GLB mantém as instâncias, ajusta a transparência e recupera a imagem do
   await button(page, 'Inspecionar modelo').click();
   assert.equal(await button(page, 'Materiais originais').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(errors, []);
+});
+
+test('mede 12 m na laje IFC em planta, confirma vértices e converte em cm e mm', async (t) => {
+  const { page, requests, errors } = await openPage(t);
+  await importFile(page, pavilion);
+  await page.getByText('12,00 m', { exact: true }).waitFor();
+  await firstInspection(page);
+  await button(page, 'Planta').click();
+  await button(page, 'Pavimentos IFC').click();
+  await ifcFloor(page).selectOption({ label: 'Galeria' });
+  await ifcCategory(page).selectOption('IfcSlab');
+  await button(page, 'Medir').click();
+  const panel = measurePanel(page);
+  await panel.getByText('Marque o primeiro ponto.').waitFor();
+  const cord = await orthoCoords(page, 12, 8);
+  await markAt(page, cord(-6, 4, 5, 4), 'vertex');
+  await panel.getByText('Marque o segundo ponto.').waitFor();
+  await page.keyboard.press('Escape');
+  await panel.getByText('Marque o primeiro ponto.').waitFor();
+  assert.equal(await measureResult(page).count(), 0);
+  await markAt(page, cord(-6, 4, 5, 4), 'vertex');
+  await markAt(page, cord(6, 4, -5, 4), 'vertex');
+  const result = measureResult(page);
+  await result.waitFor();
+  assert.deepEqual(await result.locator('dd').allTextContents(), ['12 m', '12 m', '0 m']);
+  await button(panel, 'cm').click();
+  assert.deepEqual(await result.locator('dd').allTextContents(), ['1.200 cm', '1.200 cm', '0 cm']);
+  await button(panel, 'mm').click();
+  assert.deepEqual(await result.locator('dd').allTextContents(), ['12.000 mm', '12.000 mm', '0 mm']);
+  await checkCold(page, requests);
+  assert.deepEqual(errors, []);
+  t.diagnostic('Laje da Galeria · 12 m = 1.200 cm = 12.000 mm · largura declarada de 12000 mm');
+});
+
+test('mede altura livre sob uma viga GLB em centímetros, com encaixe nas arestas e remoção', async (t) => {
+  const { page, errors } = await openPage(t);
+  await importFile(page, beamClearance());
+  await button(page, 'Centímetros (cm)').click();
+  await page.getByText('6,00 m', { exact: true }).waitFor();
+  await firstInspection(page);
+  await button(page, 'Frontal').click();
+  await button(page, 'Medir').click();
+  const cord = await orthoCoords(page, 6, 3.4);
+  // Inicia alguns pixels no vão para exigir encaixe real fora da face.
+  await markAt(page, cord(0, -1.5, 0, -5), 'edge');
+  await markAt(page, cord(0, 1.5, 0, 5), 'edge');
+  const result = measureResult(page);
+  await result.waitFor();
+  assert.deepEqual(await result.locator('dd').allTextContents(), ['3 m', '0 m', '+3 m']);
+  await page.locator('.measure-completed').waitFor({ state: 'visible' });
+  await button(measurePanel(page), 'Remover medida 1').click();
+  await result.waitFor({ state: 'detached' });
+  await page.locator('.measure-completed').waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+  t.diagnostic('GLB em cm · 320 cm sob a viga menos 20 cm no topo do piso = 3 m de altura livre');
 });
 
 test('a Estação Maré mantém a prévia, escolha de personagem e Desafio com física sob demanda', async (t) => {

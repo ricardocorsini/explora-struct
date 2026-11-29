@@ -192,6 +192,8 @@ function App() {
     won = v.phase === 'won',
     isOverlay = v.phase === 'paused' || won || lost;
   const bestTime = v.record?.at(-1);
+  const inspectionSidebar = v.phase === 'inspecting' && (v.inspectionPiece || v.inspectionIfcOpen ||
+    v.inspectionMeasure.active || v.inspectionMeasure.results.length > 0);
   let airHint = '';
   if (isPlay && v.airAlert === 'warning') {
     airHint = 'Rasante! Esquive para o lado.';
@@ -211,7 +213,7 @@ function App() {
   };
   return (
     <main
-      className={'app ' + v.phase + (v.phase === 'inspecting' && (v.inspectionPiece || v.inspectionIfcOpen) ? ' has-piece' : '')}
+      className={'app ' + v.phase + (inspectionSidebar ? ' has-piece' : '')}
       onDragOver={(e) => {
         e.preventDefault();
       }}

@@ -1,15 +1,20 @@
 import type { CutSize, Phase, Tool } from './types';
 
+export type InspectionPointer = { x: number; y: number; touch: boolean };
 interface Hooks {
   phase: () => Phase;
   pause: () => void;
   back: () => void;
   inspect: () => boolean;
   pick: (x: number, y: number) => void;
+  measure?: (point: InspectionPointer) => boolean;
+  hover?: (point: InspectionPointer | null) => void;
   confirm: (x: number, y: number) => void;
   connected: (value: boolean) => void;
   lock: (value: boolean) => void;
 }
+const inspectionPointer = (e: PointerEvent): InspectionPointer =>
+  ({ x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch' });
 const dead = (v: number) => Math.sign(v) * Math.max(0, (Math.abs(v) - 0.15) / 0.85);
 const PRIMARY = 1;
 const SECONDARY = 2;
@@ -189,6 +194,8 @@ export class Input {
         if (hooks.phase() === 'inspecting') {
           this.inspectionTap = e.isPrimary && e.button === 0 && !e.shiftKey && !e.ctrlKey &&
             !e.metaKey && !e.altKey ? { id: e.pointerId, x: e.clientX, y: e.clientY } : undefined;
+          if (e.pointerType === 'touch')
+            hooks.hover?.(this.inspectionTap ? inspectionPointer(e) : null);
           return;
         }
         this.dragPointer = e.pointerId;
@@ -210,7 +217,8 @@ export class Input {
           const b = canvas.getBoundingClientRect();
           if (!b.width || !b.height || e.clientX < b.left || e.clientX >= b.right ||
               e.clientY < b.top || e.clientY >= b.bottom) return;
-          hooks.pick((2 * (e.clientX - b.left)) / b.width - 1, 1 - (2 * (e.clientY - b.top)) / b.height);
+          if (!hooks.measure?.(inspectionPointer(e)))
+            hooks.pick((2 * (e.clientX - b.left)) / b.width - 1, 1 - (2 * (e.clientY - b.top)) / b.height);
           return;
         }
         if (e.pointerId !== this.dragPointer) return;
@@ -230,6 +238,7 @@ export class Input {
       'pointercancel',
       () => {
         this.inspectionTap = undefined;
+        hooks.hover?.(null);
         this.dragPointer = undefined;
         this.initial = undefined;
         this.mouseButtons = 0;
@@ -246,8 +255,12 @@ export class Input {
           locked = document.pointerLockElement === canvas;
         if (phase === 'inspecting') {
           const tap = this.inspectionTap;
-          if (tap?.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 4)
+          if (tap?.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 4) {
             this.inspectionTap = undefined;
+            hooks.hover?.(null);
+          }
+          if (e.target === canvas && e.isPrimary && e.pointerType !== 'touch')
+            hooks.hover?.(!e.buttons ? inspectionPointer(e) : null);
           return;
         }
         if (phase !== 'playing' && phase !== 'placing') return;
@@ -279,6 +292,7 @@ export class Input {
       },
       { ...o, passive: false },
     );
+    canvas.addEventListener('pointerleave', () => hooks.hover?.(null), o);
     canvas.addEventListener('contextmenu', (e) => e.preventDefault(), o);
     document.addEventListener(
       'pointerlockchange',
@@ -459,6 +473,7 @@ export class Input {
     this.waitForFireRelease = !!this.previous[7];
     this.dragPointer = undefined;
     this.inspectionTap = undefined;
+    this.hooks.hover?.(null);
     this.jump = this.dash = this.recenter = this.aim = this.fire = this.jumpHeld = false;
     this.jetHeld = false;
     this.moveX = this.moveZ = this.lookX = this.lookY = this.zoom = 0;

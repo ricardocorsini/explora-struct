@@ -151,6 +151,37 @@ test('o viewer só seleciona no clique ou toque, sem arraste ou pinça', (t) => 
   assert.deepEqual(picks, [[0, 0]]);
 });
 
+test('a medição mostra a prévia no toque e só consome um gesto concluído', (t) => {
+  const hovers = [], marked = [], picks = [];
+  const { canvas } = mouseSession(t, {
+    phase: () => 'inspecting', pick: (...point) => picks.push(point),
+    measure: (point) => { marked.push(point); return true; },
+    hover: (point) => hovers.push(point),
+  });
+  canvas.getBoundingClientRect = () => ({ left: 10, top: 20, width: 200, height: 100, right: 210, bottom: 120 });
+  const touch = (type, pointerId = 1, clientX = 110) => {
+    const e = Object.assign(new Event(type), {
+      pointerId, pointerType: 'touch', button: 0, isPrimary: pointerId === 1, clientX, clientY: 70,
+    });
+    (type === 'pointerdown' ? canvas : window).dispatchEvent(e);
+  };
+  touch('pointerdown');
+  assert.deepEqual(hovers.at(-1), { x: 110, y: 70, touch: true });
+  assert.equal(marked.length, 0);
+  touch('pointerup');
+  assert.deepEqual(marked, [{ x: 110, y: 70, touch: true }]);
+  assert.deepEqual(picks, []);
+  touch('pointerdown');
+  touch('pointermove', 1, 125);
+  touch('pointerup', 1, 125);
+  assert.equal(hovers.at(-1), null);
+  touch('pointerdown');
+  touch('pointerdown', 2, 135);
+  touch('pointerup');
+  assert.equal(marked.length, 1);
+  assert.equal(hovers.at(-1), null);
+});
+
 test('triângulo alterna o drone e cruz ou R1 sustentam o propulsor', (t) => {
   const { input, sample } = mouseSession(t);
   const pad = {

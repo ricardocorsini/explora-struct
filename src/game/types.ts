@@ -5,6 +5,7 @@ import type { ImportInfo } from '../import/units';
 import type { InspectionPreset } from './inspection-camera';
 import type { InspectionSectionControls, SectionAxis } from './inspection-section';
 import type { InspectionVisibilityState } from './inspection-visibility';
+import { initialMeasurement, type MeasurementView } from './inspection-measure';
 import { inspectionOpacity, type InspectionStyle } from './inspection-styles';
 import type { IfcPieceDetails, IfcSpatialIndex } from '../import/ifc-data';
 import { allIfc, type IfcFilters } from './ifc-tree';
@@ -33,6 +34,7 @@ export interface View {
   inspectionPreset: InspectionPreset;
   inspectionPiece: InspectionPieceView | null;
   inspectionVisibility: InspectionVisibilityState;
+  inspectionMeasure: MeasurementView;
   inspectionStyle: InspectionStyle;
   inspectionOpacity: number;
   inspectionIfc: IfcSpatialIndex | null;
@@ -84,6 +86,7 @@ export const initialView: View = {
   inspectionPreset: 'perspective',
   inspectionPiece: null,
   inspectionVisibility: 'all',
+  inspectionMeasure: initialMeasurement,
   inspectionStyle: 'original',
   inspectionOpacity: inspectionOpacity.initial,
   inspectionIfc: null,

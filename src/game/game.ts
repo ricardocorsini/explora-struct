@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { readAttempts, resolveOutcome, saveAttempt, type Attempt } from './attempts';
 import { Scenery } from './scenery';
-import { Input } from './input';
+import { Input, type InspectionPointer } from './input';
 import { cutRadii, findCutTarget, largeCharges, previewRing } from './cutter';
 import type { Player } from './player';
 import type { Mission } from './mission';
@@ -18,6 +18,7 @@ import { avatar, releaseObject } from './art';
 import { InspectionCamera, type InspectionCameraState, type InspectionPreset } from './inspection-camera';
 import { InspectionSection, type InspectionSectionState, type SectionAxis } from './inspection-section';
 import { InspectionSelection, type InspectionPiece } from './inspection-selection';
+import { initialMeasurement, InspectionMeasurement, snapRadius, type MeasureUnit } from './inspection-measure';
 import { inspectionOpacity, type InspectionStyle } from './inspection-styles';
 import { allIfc, ifcFilterActive, ifcMatches, type IfcFilters } from './ifc-tree';
 
@@ -43,6 +44,13 @@ export class Game {
   private inspectionBounds?: T.Box3;
   private inspectionDetails?: IfcDetailsReader;
   private inspectionVersion = 0;
+  private measurements?: InspectionMeasurement;
+  private measurePointer: InspectionPointer | null = null;
+  private lastMeasurePointer: InspectionPointer | null = null;
+  private measureDirty = true;
+  private readonly measureMatrix = new T.Matrix4();
+  private readonly lastMeasureMatrix = new T.Matrix4();
+  private readonly measureViewport = new T.Vector2();
   private firstInspectionFrame = false;
   private input: Input;
   private audio = new AudioFX();
@@ -150,6 +158,8 @@ export class Game {
       back: () => this.back(),
       inspect: () => this.startInspection(),
       pick: (x, y) => void this.pickInspection(x, y),
+      measure: (point) => this.markInspectionMeasure(point),
+      hover: (point) => { if (this.measurements?.state.active) this.measurePointer = point; },
       confirm: (x, y) => this.place(x, y),
       connected: (v) => this.patch({ pad: v }),
       lock: (v) => this.patch({ locked: v }),
@@ -193,6 +203,7 @@ export class Game {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.inspection.resize(w, h);
+    this.measureDirty = true;
   }
   private discardImport() {
     this.request?.abort();
@@ -703,6 +714,7 @@ export class Game {
       inspectionPreset: this.inspection.preset,
       inspectionPiece: null,
       inspectionVisibility: 'all',
+      inspectionMeasure: initialMeasurement,
       inspectionStyle: 'original',
       inspectionOpacity: inspectionOpacity.initial,
       inspectionIfc: scene.asset.ifcSpatial ?? null,
@@ -733,6 +745,68 @@ export class Game {
     if (this.view.phase !== 'inspecting' || this.view.busy || !this.inspectionSelection) return;
     this.patch({ inspectionOpacity: this.inspectionSelection.setOpacity(percent) });
   }
+  toggleInspectionMeasure() {
+    if (this.view.phase !== 'inspecting' || this.view.busy) return;
+    (this.measurements ??= new InspectionMeasurement(this.host)).toggle();
+    this.measurePointer = null;
+    this.measureChanged();
+  }
+  setInspectionMeasureUnit(unit: MeasureUnit) {
+    this.measurements?.setUnit(unit);
+    this.measureChanged();
+  }
+  removeInspectionMeasure(id: number) {
+    this.measurements?.remove(id);
+    this.measureChanged();
+  }
+  private measureChanged() {
+    this.patch({ inspectionMeasure: this.measurements?.state ?? initialMeasurement });
+  }
+  private snapInspectionMeasure(pointer: InspectionPointer) {
+    const box = this.renderer.domElement.getBoundingClientRect();
+    const x = pointer.x - box.left, y = pointer.y - box.top, { width, height } = box;
+    if (x < 0 || y < 0 || x >= width || y >= height) return null;
+    return this.inspectionSelection?.snap(
+      { x, y, width, height, radius: pointer.touch ? snapRadius.touch : snapRadius.pointer },
+      this.inspection.camera, this.inspectionSection?.plane,
+    ) ?? null;
+  }
+  private markInspectionMeasure(pointer: InspectionPointer) {
+    const tool = this.measurements;
+    if (!tool?.state.active) return false;
+    if (this.view.busy) return true;
+    const hit = this.snapInspectionMeasure(pointer);
+    if (hit) tool.mark(hit);
+    // O encaixe é refeito no clique, mesmo que a câmera tenha se movido desde a prévia.
+    this.measurePointer = pointer.touch ? null : pointer;
+    tool.setPreview(pointer.touch ? null : hit);
+    this.measureChanged();
+    return true;
+  }
+  private drawInspectionMeasure() {
+    const tool = this.measurements;
+    if (!tool) return;
+    if (this.view.phase !== 'inspecting') {
+      this.measurePointer = this.lastMeasurePointer = null;
+      this.measureDirty = true;
+      tool.hide();
+      return;
+    }
+    const camera = this.inspection.camera, cut = this.inspectionSection?.plane;
+    if (tool.state.active) {
+      const pointer = this.view.busy ? null : this.measurePointer;
+      const matrix = this.measureMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      if (this.measureDirty || pointer !== this.lastMeasurePointer || !matrix.equals(this.lastMeasureMatrix)) {
+        this.measureDirty = false;
+        this.lastMeasurePointer = pointer;
+        this.lastMeasureMatrix.copy(matrix);
+        tool.setPreview(pointer ? this.snapInspectionMeasure(pointer) : null);
+        this.measureChanged();
+      }
+    }
+    const size = this.renderer.getSize(this.measureViewport);
+    tool.draw(camera, size.x, size.y, cut);
+  }
   captureInspectionView(): InspectionViewState | null {
     if (this.view.phase !== 'inspecting') return null;
     const camera = this.inspection.snapshot();
@@ -759,6 +833,7 @@ export class Game {
     this.updateInspectionSection();
   }
   private updateInspectionSection() {
+    this.measureDirty = true;
     const section = this.inspectionSection;
     if (this.inspectionBounds && section && !section.mayShow(this.inspectionBounds))
       this.clearInspectionSelection();
@@ -775,6 +850,7 @@ export class Game {
     selection.filterIfc(ifcFilterActive(filters)
       ? new Set(index.elements.filter((element) => ifcMatches(element, filters)).map((element) => element.expressId))
       : undefined);
+    this.measureDirty = true;
     if (this.inspectionTarget && !selection.allows(this.inspectionTarget)) this.clearInspectionSelection();
     this.patch({ inspectionIfcFilters: filters, inspectionIfcNotice: '', error: '' });
   }
@@ -862,6 +938,7 @@ export class Game {
     const selection = this.inspectionSelection, part = this.inspectionTarget;
     if (this.view.phase !== 'inspecting' || !selection || !part) return;
     selection.hide(part);
+    this.measureDirty = true;
     this.clearInspectionSelection();
     this.patch({ inspectionVisibility: selection.visibility, inspectionIfcNotice: '' });
   }
@@ -869,6 +946,7 @@ export class Game {
     const selection = this.inspectionSelection, part = this.inspectionTarget;
     if (this.view.phase !== 'inspecting' || !selection || !part) return;
     selection.isolate(part);
+    this.measureDirty = true;
     this.inspection.fit(this.inspectionBounds);
     this.patch({ inspectionVisibility: selection.visibility, inspectionIfcNotice: '' });
   }
@@ -877,6 +955,7 @@ export class Game {
     if (this.view.phase !== 'inspecting' || !selection) return;
     const isolated = selection.visibility === 'isolated';
     selection.restoreVisibility();
+    this.measureDirty = true;
     if (isolated) this.inspection.fit();
     this.patch({ inspectionVisibility: selection.visibility, inspectionIfcNotice: '' });
   }
@@ -900,12 +979,17 @@ export class Game {
     this.inspection.close();
     this.clearInspectionSelection();
     this.inspectionSelection?.dispose();
+    this.measurements?.dispose();
+    this.measurements = undefined;
+    this.measurePointer = this.lastMeasurePointer = null;
+    this.measureDirty = true;
     this.inspectionDetails?.dispose();
     this.inspectionActors = this.inspectionSelection = this.inspectionDetails = undefined;
     this.inspectionSection = undefined;
     this.patch({
       inspectionVisibility: 'all', inspectionSection: null, inspectionSectionAxes: [],
       inspectionStyle: 'original', inspectionOpacity: inspectionOpacity.initial,
+      inspectionMeasure: initialMeasurement,
       inspectionIfc: null, inspectionIfcOpen: false, inspectionIfcFilters: allIfc, inspectionIfcNotice: '',
     });
     this.stage.setInspection(false);
@@ -944,7 +1028,10 @@ export class Game {
     if (this.view.phase === 'playing') this.pause();
     else if (this.view.phase === 'paused') this.resume();
     else if (this.view.phase === 'inspecting') {
-      if (this.view.inspectionPiece) this.clearInspectionSelection();
+      if (this.measurements?.cancel()) {
+        this.measurePointer = null;
+        this.measureChanged();
+      } else if (this.view.inspectionPiece) this.clearInspectionSelection();
       else this.leaveInspection();
     }
     else if (this.view.phase === 'placing' || this.view.phase === 'won' || this.view.phase === 'lost')
@@ -1189,6 +1276,7 @@ export class Game {
     }
     if (this.inspectionSelection && (phase === 'inspecting' || phase === 'import')) {
       this.renderInspection();
+      this.drawInspectionMeasure();
       if (this.firstInspectionFrame && phase === 'inspecting') {
         this.firstInspectionFrame = false;
         performance.mark('explorastruct:inspection-first-frame');
