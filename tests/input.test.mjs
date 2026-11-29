@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Input } from '../src/game/input.ts';
 
-function mouseSession(t) {
+function mouseSession(t, hooks) {
   const canvas = new EventTarget();
   globalThis.window = new EventTarget();
   globalThis.document = new EventTarget();
-  const input = new Input(canvas, { phase: () => 'playing', connected: () => {} });
+  const input = new Input(canvas, { phase: () => 'playing', connected: () => {}, ...hooks });
   t.after(() => {
     input.dispose();
     delete globalThis.window;
@@ -94,6 +94,30 @@ test('o atalho do drone responde uma vez por pressão e a troca não leva o disp
   sample();
   change(0, true);
   assert.equal(sample().fire, true);
+});
+
+test('o atalho de inspeção só é encaminhado no jogo e não repete com a tecla pressionada', (t) => {
+  let phase = 'playing', allowed = false, inspections = 0;
+  mouseSession(t, {
+    phase: () => phase,
+    inspect: () => {
+      inspections++;
+      if (allowed) phase = 'inspecting';
+      return allowed;
+    },
+  });
+  const press = (repeat = false) => {
+    const e = Object.assign(new Event('keydown', { cancelable: true }), { code: 'KeyI', repeat });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  assert.equal(press(), false);
+  assert.equal(press(true), false);
+  assert.equal(inspections, 1);
+  allowed = true;
+  assert.equal(press(), true);
+  assert.equal(press(), false);
+  assert.equal(inspections, 2);
 });
 
 test('triângulo alterna o drone e cruz ou R1 sustentam o propulsor', (t) => {

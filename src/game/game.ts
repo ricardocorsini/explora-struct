@@ -15,12 +15,16 @@ import { AttemptClock, ChallengeRecords, courseKey } from './records';
 import { PilotStudio } from './pilot-studio';
 import { readPilot, type PilotId } from './pilots';
 import { releaseObject } from './art';
+import { InspectionCamera, type InspectionPreset } from './inspection-camera';
 
 export class Game {
   private view: View = { ...initialView };
   private renderer: T.WebGLRenderer;
   private stage = new Scenery();
   private camera = new T.PerspectiveCamera(44, 1, 0.055, 1100);
+  private inspection: InspectionCamera;
+  private inspectionActors?: { pilot: boolean; drone: boolean };
+  private inspectionSelection?: T.Box3;
   private input: Input;
   private audio = new AudioFX();
   private ring = previewRing();
@@ -118,10 +122,12 @@ export class Game {
     canvas.tabIndex = -1;
     canvas.setAttribute('aria-label', 'Cenário 3D de ExploraStruct');
     host.appendChild(canvas);
+    this.inspection = new InspectionCamera(canvas);
     this.input = new Input(canvas, {
       phase: () => this.view.phase,
       pause: () => this.pause(),
       back: () => this.back(),
+      inspect: () => this.startInspection(),
       confirm: (x, y) => this.place(x, y),
       connected: (v) => this.patch({ pad: v }),
       lock: (v) => this.patch({ locked: v }),
@@ -141,6 +147,7 @@ export class Game {
     this.resize();
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
+      this.closeInspection();
       this.pause();
       this.finishAttempt('interrompida');
       this.patch({
@@ -161,6 +168,7 @@ export class Game {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.inspection.resize(w, h);
   }
   private discardImport() {
     this.request?.abort();
@@ -324,6 +332,7 @@ export class Game {
   }
   private releaseLevel() {
     if (!this.level) return;
+    this.closeInspection();
     this.player?.dispose();
     this.mission?.dispose();
     this.level.model.removeFromParent();
@@ -522,7 +531,63 @@ export class Game {
   resume() {
     if (this.view.phase === 'paused') this.enter();
   }
+  startInspection() {
+    const { phase, mode } = this.view;
+    const player = this.player, level = this.level;
+    if (mode !== 'tour' || (phase !== 'playing' && phase !== 'paused') || !player || !level)
+      return false;
+    this.runClock.stop();
+    this.inspection.open(level.box);
+    const { root, scout } = player.actor;
+    this.inspectionActors = { pilot: root.visible, drone: scout.root.visible };
+    root.visible = scout.root.visible = false;
+    this.stage.setInspection(true);
+    this.marker.hidden = true;
+    this.patch({
+      phase: 'inspecting',
+      inspectionPreset: this.inspection.preset,
+      inspectionHasSelection: false,
+      aim: false,
+      target: false,
+      hint: '',
+    });
+    // O evento de saída do pointer lock não pode reabrir a pausa.
+    this.releaseControls();
+    return true;
+  }
+  setInspectionPreset(preset: InspectionPreset) {
+    if (this.view.phase !== 'inspecting') return;
+    this.inspection.setPreset(preset);
+    this.patch({ inspectionPreset: this.inspection.preset });
+  }
+  // O selecionador pode fornecer os limites da peça em coordenadas de mundo.
+  setInspectionSelectionBounds(bounds?: T.Box3) {
+    if (this.view.phase !== 'inspecting') return;
+    this.inspectionSelection = bounds && !bounds.isEmpty() ? bounds.clone() : undefined;
+    this.patch({ inspectionHasSelection: !!this.inspectionSelection });
+  }
+  frameInspection(selection = false) {
+    if (this.view.phase !== 'inspecting' || (selection && !this.inspectionSelection)) return;
+    this.inspection.fit(selection ? this.inspectionSelection : undefined);
+  }
+  leaveInspection() {
+    if (this.view.phase !== 'inspecting') return;
+    this.closeInspection();
+    this.enter();
+  }
+  private closeInspection() {
+    const original = this.inspectionActors;
+    if (!original) return;
+    this.inspection.close();
+    this.inspectionActors = this.inspectionSelection = undefined;
+    this.stage.setInspection(false);
+    if (this.player) {
+      this.player.actor.root.visible = original.pilot;
+      this.player.actor.scout.root.visible = original.drone;
+    }
+  }
   menu() {
+    this.closeInspection();
     this.finishAttempt('interrompida');
     this.input.clear();
     this.player?.scout.recall();
@@ -550,6 +615,7 @@ export class Game {
     }
     if (this.view.phase === 'playing') this.pause();
     else if (this.view.phase === 'paused') this.resume();
+    else if (this.view.phase === 'inspecting') this.leaveInspection();
     else if (this.view.phase === 'placing' || this.view.phase === 'won' || this.view.phase === 'lost')
       this.menu();
   }
@@ -763,6 +829,10 @@ export class Game {
     const phase = this.view.phase;
     if (phase === 'pilots') {
       if (this.pilotPane) this.studio?.render(this.renderer, this.pilotPane, dt, this.clock);
+      return;
+    }
+    if (phase === 'inspecting') {
+      this.renderer.render(this.stage.scene, this.inspection.camera);
       return;
     }
     if (phase === 'playing') {
