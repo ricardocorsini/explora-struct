@@ -27,6 +27,8 @@ export interface Layout {
 }
 export interface Level {
   model: T.Group;
+  inspectionRoot: T.Group;
+  ifcFaceOwners?: PreparedModel['ifcFaceOwners'];
   box: T.Box3;
   world: R.World;
   terrain: R.Collider;
@@ -425,6 +427,8 @@ export function buildLevel(
     }
     return {
       model,
+      inspectionRoot: asset.content,
+      ifcFaceOwners: asset.ifcFaceOwners,
       world,
       get nav() { return nav; },
       get query() { return query; },

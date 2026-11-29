@@ -210,7 +210,7 @@ function App() {
   };
   return (
     <main
-      className={'app ' + v.phase}
+      className={'app ' + v.phase + (v.phase === 'inspecting' && v.inspectionPiece ? ' has-piece' : '')}
       onDragOver={(e) => {
         e.preventDefault();
       }}

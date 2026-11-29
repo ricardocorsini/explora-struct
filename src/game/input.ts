@@ -5,6 +5,7 @@ interface Hooks {
   pause: () => void;
   back: () => void;
   inspect: () => boolean;
+  pick: (x: number, y: number) => void;
   confirm: (x: number, y: number) => void;
   connected: (value: boolean) => void;
   lock: (value: boolean) => void;
@@ -64,6 +65,7 @@ export class Input {
   private firePressed = false;
   private waitForFireRelease = false;
   private dragPointer?: number;
+  private inspectionTap?: { id: number; x: number; y: number };
   private previous: boolean[] = [];
   private controller = '';
   private initial?: [number, number];
@@ -180,6 +182,11 @@ export class Input {
       'pointerdown',
       (e) => {
         this.padActive = false;
+        if (hooks.phase() === 'inspecting') {
+          this.inspectionTap = e.isPrimary && e.button === 0 && !e.shiftKey && !e.ctrlKey &&
+            !e.metaKey && !e.altKey ? { id: e.pointerId, x: e.clientX, y: e.clientY } : undefined;
+          return;
+        }
         this.dragPointer = e.pointerId;
         this.lastX = e.clientX;
         this.lastY = e.clientY;
@@ -191,6 +198,17 @@ export class Input {
     window.addEventListener(
       'pointerup',
       (e) => {
+        if (hooks.phase() === 'inspecting') {
+          const tap = this.inspectionTap;
+          this.inspectionTap = undefined;
+          if (!tap || tap.id !== e.pointerId || e.button !== 0 ||
+              Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 4) return;
+          const b = canvas.getBoundingClientRect();
+          if (!b.width || !b.height || e.clientX < b.left || e.clientX >= b.right ||
+              e.clientY < b.top || e.clientY >= b.bottom) return;
+          hooks.pick((2 * (e.clientX - b.left)) / b.width - 1, 1 - (2 * (e.clientY - b.top)) / b.height);
+          return;
+        }
         if (e.pointerId !== this.dragPointer) return;
         this.dragPointer = undefined;
         if (hooks.phase() === 'placing' && this.initial && !this.dragging && e.button === 0) {
@@ -207,6 +225,7 @@ export class Input {
     window.addEventListener(
       'pointercancel',
       () => {
+        this.inspectionTap = undefined;
         this.dragPointer = undefined;
         this.initial = undefined;
         this.mouseButtons = 0;
@@ -221,6 +240,12 @@ export class Input {
       (e) => {
         const phase = hooks.phase(),
           locked = document.pointerLockElement === canvas;
+        if (phase === 'inspecting') {
+          const tap = this.inspectionTap;
+          if (tap?.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 4)
+            this.inspectionTap = undefined;
+          return;
+        }
         if (phase !== 'playing' && phase !== 'placing') return;
         if (!locked && e.pointerId !== this.dragPointer) return;
         if (locked && performance.now() < this.ignoreMouseUntil) return;
@@ -429,6 +454,7 @@ export class Input {
     this.toggleDrone = false;
     this.waitForFireRelease = !!this.previous[7];
     this.dragPointer = undefined;
+    this.inspectionTap = undefined;
     this.jump = this.dash = this.recenter = this.aim = this.fire = this.jumpHeld = false;
     this.jetHeld = false;
     this.moveX = this.moveZ = this.lookX = this.lookY = this.zoom = 0;

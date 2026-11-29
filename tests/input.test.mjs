@@ -31,7 +31,7 @@ function mouseSession(t, hooks) {
     input.poll(1 / 60, 0);
     return { aim: input.aim, fire: input.fire };
   }
-  return { change, sample, input };
+  return { canvas, change, sample, input };
 }
 
 test('segurar a mira e apertar ou soltar o disparo independentemente', (t) => {
@@ -118,6 +118,37 @@ test('o atalho de inspeção só é encaminhado no jogo e não repete com a tecl
   assert.equal(press(), true);
   assert.equal(press(), false);
   assert.equal(inspections, 2);
+});
+
+test('o viewer só seleciona no clique ou toque, sem arraste ou pinça', (t) => {
+  const picks = [];
+  const { canvas } = mouseSession(t, { phase: () => 'inspecting', pick: (...point) => picks.push(point) });
+  canvas.getBoundingClientRect = () => ({ left: 10, top: 20, width: 200, height: 100, right: 210, bottom: 120 });
+  const fire = (type, x = 110, y = 70, more = {}) => {
+    const e = Object.assign(new Event(type), {
+      pointerId: 1, button: 0, isPrimary: true, clientX: x, clientY: y, ...more,
+    });
+    (type === 'pointerdown' ? canvas : window).dispatchEvent(e);
+  };
+  fire('pointerdown');
+  fire('pointerup');
+  assert.deepEqual(picks, [[0, 0]]);
+  fire('pointerdown');
+  fire('pointermove', 118);
+  fire('pointerup');
+  fire('pointerdown', 110, 70, { button: 2 });
+  fire('pointerup');
+  fire('pointerdown', 110, 70, { shiftKey: true });
+  fire('pointerup');
+  fire('pointerdown');
+  fire('pointerdown', 120, 75, { pointerId: 2, isPrimary: false });
+  fire('pointerup');
+  fire('pointerdown');
+  fire('pointercancel');
+  fire('pointerup');
+  fire('pointerdown', 208);
+  fire('pointerup', 211);
+  assert.deepEqual(picks, [[0, 0]]);
 });
 
 test('triângulo alterna o drone e cruz ou R1 sustentam o propulsor', (t) => {

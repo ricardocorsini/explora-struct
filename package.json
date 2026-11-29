@@ -9,7 +9,7 @@
     "predev": "npm run modelo",
     "dev": "vite",
     "check": "tsc --noEmit",
-    "test": "node --experimental-transform-types --test tests/input.test.mjs tests/drone.test.mjs tests/damage.test.mjs tests/cutter.test.mjs tests/movement.test.mjs tests/records.test.mjs tests/inspection-camera.test.mjs",
+    "test": "node --experimental-transform-types --test tests/*.test.mjs",
     "prebuild": "npm run modelo",
     "build": "npm run check && vite build",
     "modelo": "node scripts/gerar-estacao.mjs",

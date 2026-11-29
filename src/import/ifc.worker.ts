@@ -17,8 +17,9 @@ import {
 import wasmUrl from 'web-ifc/web-ifc.wasm?url';
 import { Matrix3, Matrix4, Vector3 } from 'three';
 import { MAX_TRIANGLES, type LengthUnit } from './units';
-import type { IfcBatch, IfcMessage } from './ifc-data';
+import type { IfcBatch, IfcMessage, IfcRequest } from './ifc-data';
 import { modelFingerprint } from './fingerprint';
+import { readIfcPiece } from './ifc-details';
 
 const worker = self as unknown as DedicatedWorkerGlobalScope;
 const post = (message: IfcMessage, transfers: Transferable[] = []) =>
@@ -100,7 +101,7 @@ function projectUnit(api: IfcAPI, model: number): LengthUnit | null {
   return null;
 }
 type Solid = { vertices: Float32Array; indices: Uint32Array };
-type Placement = { solid: Solid; matrix: Matrix4 };
+type Placement = { solid: Solid; matrix: Matrix4; expressId: number };
 interface BatchPlan {
   cuttable: boolean;
   structural: boolean;
@@ -188,7 +189,7 @@ function tessellate(api: IfcAPI, model: number) {
         matrix.elements[14] -= origin.z;
         group.vertices += vertices;
         group.indices += solid.indices.length;
-        group.placements.push({ solid, matrix });
+        group.placements.push({ solid, matrix, expressId: mesh.expressID });
       }
     },
     false,
@@ -204,9 +205,11 @@ function tessellate(api: IfcAPI, model: number) {
     const positions = new Float32Array(g.vertices * 3),
       normals = new Float32Array(g.vertices * 3),
       indices = new Uint32Array(g.indices);
+    const owners: number[] = [];
     let vertex = 0,
       idx = 0;
-    for (const { matrix, solid } of g.placements) {
+    for (const { matrix, solid, expressId } of g.placements) {
+      if (owners.at(-1) !== expressId) owners.push(idx / 3, expressId);
       const base = vertex,
         mirror = matrix.determinant() < 0;
       norm.getNormalMatrix(matrix);
@@ -225,33 +228,42 @@ function tessellate(api: IfcAPI, model: number) {
         indices[idx++] = base + solid.indices[j + (mirror ? 1 : 2)];
       }
     }
-    batches.push({ cuttable: g.cuttable, structural: g.structural, color: g.color, positions, normals, indices });
+    batches.push({
+      cuttable: g.cuttable, structural: g.structural, color: g.color, positions, normals, indices,
+      faceOwners: new Uint32Array(owners),
+    });
   }
   return batches;
 }
-worker.onmessage = async ({ data }: { data: File }) => {
+async function openIfcDocument(buffer: ArrayBuffer) {
+  const prefix = new TextDecoder()
+    .decode(new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 1024)))
+    .trimStart();
+  if (!/^ISO-10303-21\s*;/i.test(prefix))
+    throw Error(
+      'O arquivo não é um IFC-SPF válido. Se estiver compactado, extraia o .ifc antes de abrir.',
+    );
   const api = new IfcAPI();
-  let model = -1;
+  await api.Init(() => new URL(wasmUrl, worker.location.href).href, true);
+  api.SetLogLevel(LogLevel.LOG_LEVEL_ERROR);
+  const model = api.OpenModel(new Uint8Array(buffer), {
+    COORDINATE_TO_ORIGIN: true,
+    ALLOW_INCOMPATIBLE_SCHEMA_ALIASES: false,
+  });
+  if (model < 0)
+    throw Error(
+      'O leitor não reconheceu a versão ou o conteúdo do IFC. Confira o cabeçalho FILE_SCHEMA e a exportação 3D.',
+    );
+  return { api, model };
+}
+
+async function sendGeometry(file: File) {
+  let document: Awaited<ReturnType<typeof openIfcDocument>> | undefined;
   try {
-    const buffer = await data.arrayBuffer();
-    const prefix = new TextDecoder()
-      .decode(new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 1024)))
-      .trimStart();
-    if (!/^ISO-10303-21\s*;/i.test(prefix))
-      throw Error(
-        'O arquivo não é um IFC-SPF válido. Se estiver compactado, extraia o .ifc antes de abrir.',
-      );
+    const buffer = await file.arrayBuffer();
+    document = await openIfcDocument(buffer);
+    const { api, model } = document;
     const modelId = await modelFingerprint(buffer);
-    await api.Init(() => new URL(wasmUrl, worker.location.href).href, true);
-    api.SetLogLevel(LogLevel.LOG_LEVEL_ERROR);
-    model = api.OpenModel(new Uint8Array(buffer), {
-      COORDINATE_TO_ORIGIN: true,
-      ALLOW_INCOMPATIBLE_SCHEMA_ALIASES: false,
-    });
-    if (model < 0)
-      throw Error(
-        'O leitor não reconheceu a versão ou o conteúdo do IFC. Confira o cabeçalho FILE_SCHEMA e a exportação 3D.',
-      );
     const schema = api.GetModelSchema(model);
     let unit: LengthUnit | null = null;
     try {
@@ -261,7 +273,7 @@ worker.onmessage = async ({ data }: { data: File }) => {
     }
     const batches = tessellate(api, model);
     const transfers = batches.flatMap(
-      (b) => [b.positions.buffer, b.normals.buffer, b.indices.buffer] as ArrayBuffer[],
+      (b) => [b.positions.buffer, b.normals.buffer, b.indices.buffer, b.faceOwners.buffer] as ArrayBuffer[],
     );
     post({ type: 'ready', batches, schema, unit, modelId }, transfers);
   } catch (err) {
@@ -270,6 +282,28 @@ worker.onmessage = async ({ data }: { data: File }) => {
       message: err instanceof Error ? err.message : 'Não foi possível ler a geometria do IFC.',
     });
   } finally {
-    if (model >= 0) api.CloseModel(model);
+    if (document) document.api.CloseModel(document.model);
+  }
+}
+
+// A sessão de fichas só existe depois do primeiro clique. Não tessela o arquivo de novo
+// e seu modelo WASM é descartado quando o viewer encerra o worker.
+let detailsDocument: ReturnType<typeof openIfcDocument> | undefined;
+worker.onmessage = async ({ data }: { data: IfcRequest }) => {
+  if (data.type === 'geometry') {
+    await sendGeometry(data.file);
+    return;
+  }
+  try {
+    if (data.file) detailsDocument = data.file.arrayBuffer().then(openIfcDocument);
+    if (!detailsDocument) throw Error('O modelo IFC não foi aberto para consulta.');
+    const { api, model } = await detailsDocument;
+    post({ type: 'details', details: readIfcPiece(api, model, data.expressId) });
+  } catch (err) {
+    post({
+      type: 'details-error',
+      expressId: data.expressId,
+      message: err instanceof Error ? err.message : 'Não foi possível consultar a peça IFC.',
+    });
   }
 };
