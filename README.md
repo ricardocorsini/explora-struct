@@ -51,6 +51,8 @@ Em **Passeio**, inicie a exploração e aperte **I** ou abra **Inspecionar** no 
 
 Clique ou toque em uma peça para destacá-la e abrir a ficha. No IFC, a ficha mostra nome, classe, tipo, pavimento, GlobalId e os conjuntos de propriedades e quantidades associados no arquivo. No GLB, mostra a malha atingida e seu nome, se houver. Use **Enquadrar peça** para aproximá-la. **Esc**, o botão de limpar ou um clique no vazio tiram a seleção sem alterar o modelo.
 
+Na ficha, **Ocultar peça** remove a seleção e libera a visão e o clique sobre os elementos atrás dela. **Isolar peça** mantém só a peça selecionada visível e a enquadra para orbitar em volta dela. **Restaurar visibilidade**, na barra superior, repõe o conjunto original em um clique. A visibilidade também volta ao normal ao sair da inspeção. As colisões e o arquivo não são alterados.
+
 Para experimentar, importe `public/modelos/pavilhao-de-concreto.ifc` e selecione uma viga e um pilar próximos. Depois importe `public/modelos/estacao-mare.glb` (gerado por `npm run modelo`) e selecione uma malha. Saia com **Voltar ao personagem/drone** ou, sem peça selecionada, com **Esc**. A exploração retoma do mesmo ponto, sem recarregar o cenário.
 
 ### Recorde do Desafio

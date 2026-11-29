@@ -1440,6 +1440,12 @@ kbd {
   background: #ffbf6127;
   border-color: #ffbf6190;
 }
+.inspection-visibility-status:not(:empty) {
+  color: #ffe0a4;
+  font-size: 12px;
+  font-weight: 600;
+  padding-inline: 5px;
+}
 .inspection-help {
   grid-row: 3;
   flex-wrap: wrap;
@@ -1489,6 +1495,24 @@ kbd {
 }
 .piece-heading button:hover { background: #d8e9df29; }
 .piece-heading button svg { width: 15px; }
+.piece-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 0 2px;
+}
+.piece-actions button {
+  min-height: 30px;
+  padding: 4px 8px;
+  gap: 5px;
+  border: 1px solid #b9d5c84d;
+  border-radius: 5px;
+  background: #d8e9df10;
+  font-size: 13px;
+  font-weight: 600;
+}
+.piece-actions button:not(:disabled):hover { background: #d8e9df29; }
+.piece-actions button svg { width: 14px; height: 14px; }
 .piece-fields {
   display: grid;
   gap: 5px;

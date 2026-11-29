@@ -1,4 +1,4 @@
-import { ArrowLeft, Focus, ScanLine, X } from 'lucide-react';
+import { ArrowLeft, BoxSelect, Eye, EyeOff, Focus, ScanLine, X } from 'lucide-react';
 import type { Game } from './game/game';
 import { inspectionPresets, type InspectionPreset } from './game/inspection-camera';
 import type { InspectionPieceView, View } from './game/types';
@@ -6,7 +6,7 @@ import type { InspectionPieceView, View } from './game/types';
 const presets = Object.keys(inspectionPresets) as InspectionPreset[];
 const missing = 'Não informado';
 
-function PieceCard({ piece, clear }: { piece: InspectionPieceView; clear: () => void }) {
+function PieceCard({ piece, game, isolated }: { piece: InspectionPieceView; game: Game; isolated: boolean }) {
   const details = piece.format === 'IFC' && piece.status === 'ready' ? piece.details : null;
   const name = piece.format === 'GLB' ? piece.name ?? 'Malha sem nome' : details?.name ?? 'Elemento #' + piece.expressId;
   return (
@@ -16,8 +16,17 @@ function PieceCard({ piece, clear }: { piece: InspectionPieceView; clear: () => 
           <span className="micro">{piece.format} · Peça selecionada</span>
           <h3>{name}</h3>
         </div>
-        <button type="button" data-pad aria-label="Limpar seleção" title="Limpar seleção (Esc)" onClick={clear}>
+        <button type="button" data-pad aria-label="Limpar seleção" title="Limpar seleção (Esc)"
+          onClick={() => game.clearInspectionSelection()}>
           <X aria-hidden="true" />
+        </button>
+      </div>
+      <div className="piece-actions" role="group" aria-label="Visibilidade da peça">
+        <button type="button" data-pad onClick={() => game.hideInspectionPiece()}>
+          <EyeOff aria-hidden="true" /> Ocultar peça
+        </button>
+        <button type="button" data-pad disabled={isolated} onClick={() => game.isolateInspectionPiece()}>
+          <BoxSelect aria-hidden="true" /> Isolar peça
         </button>
       </div>
       {piece.format === 'GLB' ? (
@@ -87,6 +96,11 @@ export function InspectionPanel({ game, view }: { game: Game; view: View }) {
                 <Focus aria-hidden="true" /> Enquadrar peça
               </button>
             )}
+            {view.inspectionVisibility !== 'all' && (
+              <button type="button" data-pad onClick={() => game.restoreInspectionVisibility()}>
+                <Eye aria-hidden="true" /> Restaurar visibilidade
+              </button>
+            )}
             <button type="button" className="inspection-back" data-pad onClick={() => game.leaveInspection()}>
               <ArrowLeft aria-hidden="true" /> {view.flying ? 'Voltar ao drone' : 'Voltar ao personagem'}
             </button>
@@ -105,13 +119,18 @@ export function InspectionPanel({ game, view }: { game: Game; view: View }) {
               {inspectionPresets[preset].label}
             </button>
           ))}
+          <span className="inspection-visibility-status" role="status">
+            {view.inspectionVisibility === 'isolated' ? 'Isolamento ativo' :
+              view.inspectionVisibility === 'hidden' ? 'Há peças ocultas' : ''}
+          </span>
         </div>
       </header>
       {view.inspectionPiece && (
         <PieceCard
           key={view.inspectionPiece.format === 'IFC' ? view.inspectionPiece.expressId : 'GLB'}
           piece={view.inspectionPiece}
-          clear={() => game.clearInspectionSelection()}
+          game={game}
+          isolated={view.inspectionVisibility === 'isolated'}
         />
       )}
       <footer className="inspection-help">

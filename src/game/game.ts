@@ -16,7 +16,7 @@ import { PilotStudio } from './pilot-studio';
 import { readPilot, type PilotId } from './pilots';
 import { releaseObject } from './art';
 import { InspectionCamera, type InspectionPreset } from './inspection-camera';
-import { InspectionSelection } from './inspection-selection';
+import { InspectionSelection, type InspectionPiece } from './inspection-selection';
 
 export class Game {
   private view: View = { ...initialView };
@@ -26,6 +26,7 @@ export class Game {
   private inspection: InspectionCamera;
   private inspectionActors?: { pilot: boolean; drone: boolean };
   private inspectionSelection?: InspectionSelection;
+  private inspectionTarget?: InspectionPiece;
   private inspectionBounds?: T.Box3;
   private inspectionDetails?: IfcDetailsReader;
   private inspectionVersion = 0;
@@ -543,8 +544,9 @@ export class Game {
       return false;
     this.runClock.stop();
     this.inspection.open(level.box);
-    this.inspectionSelection = new InspectionSelection(level.inspectionRoot, level.ifcFaceOwners);
-    this.stage.scene.add(this.inspectionSelection.highlight);
+    const extra = level.model.children.filter((node) => node !== level.inspectionRoot.parent);
+    this.inspectionSelection = new InspectionSelection(level.inspectionRoot, level.ifcFaceOwners, extra);
+    this.stage.scene.add(this.inspectionSelection.objects);
     const { root, scout } = player.actor;
     this.inspectionActors = { pilot: root.visible, drone: scout.root.visible };
     root.visible = scout.root.visible = false;
@@ -554,6 +556,7 @@ export class Game {
       phase: 'inspecting',
       inspectionPreset: this.inspection.preset,
       inspectionPiece: null,
+      inspectionVisibility: 'all',
       aim: false,
       target: false,
       hint: '',
@@ -584,6 +587,7 @@ export class Game {
       this.clearInspectionSelection();
       return;
     }
+    this.inspectionTarget = piece;
     this.inspectionBounds = bounds;
     if (piece.format === 'GLB') {
       this.patch({ inspectionPiece: { format: 'GLB', name: piece.name, instanceId: piece.instanceId } });
@@ -604,8 +608,31 @@ export class Game {
   clearInspectionSelection() {
     this.inspectionVersion++;
     this.inspectionSelection?.clear();
+    this.inspectionTarget = undefined;
     this.inspectionBounds = undefined;
     this.patch({ inspectionPiece: null });
+  }
+  hideInspectionPiece() {
+    const selection = this.inspectionSelection, part = this.inspectionTarget;
+    if (this.view.phase !== 'inspecting' || !selection || !part) return;
+    selection.hide(part);
+    this.clearInspectionSelection();
+    this.patch({ inspectionVisibility: selection.visibility });
+  }
+  isolateInspectionPiece() {
+    const selection = this.inspectionSelection, part = this.inspectionTarget;
+    if (this.view.phase !== 'inspecting' || !selection || !part) return;
+    selection.isolate(part);
+    this.inspection.fit(this.inspectionBounds);
+    this.patch({ inspectionVisibility: selection.visibility });
+  }
+  restoreInspectionVisibility() {
+    const selection = this.inspectionSelection;
+    if (this.view.phase !== 'inspecting' || !selection) return;
+    const isolated = selection.visibility === 'isolated';
+    selection.restoreVisibility();
+    if (isolated) this.inspection.fit();
+    this.patch({ inspectionVisibility: selection.visibility });
   }
   frameInspection(selection = false) {
     if (this.view.phase !== 'inspecting' || (selection && !this.inspectionBounds)) return;
@@ -624,6 +651,7 @@ export class Game {
     this.inspectionSelection?.dispose();
     this.inspectionDetails?.dispose();
     this.inspectionActors = this.inspectionSelection = this.inspectionDetails = undefined;
+    this.patch({ inspectionVisibility: 'all' });
     this.stage.setInspection(false);
     if (this.player) {
       this.player.actor.root.visible = original.pilot;
