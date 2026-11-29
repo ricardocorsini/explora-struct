@@ -15,12 +15,18 @@ import { AttemptClock, ChallengeRecords, courseKey } from './records';
 import { PilotStudio } from './pilot-studio';
 import { readPilot, type PilotId } from './pilots';
 import { avatar, releaseObject } from './art';
-import { InspectionCamera, type InspectionPreset } from './inspection-camera';
+import { InspectionCamera, type InspectionCameraState, type InspectionPreset } from './inspection-camera';
+import { InspectionSection, type InspectionSectionState, type SectionAxis } from './inspection-section';
 import { InspectionSelection, type InspectionPiece } from './inspection-selection';
 
 type PlayRuntime = typeof import('./play-runtime');
 const afterPaint = () => new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 const preparationHelp = 'A inspeção continua disponível. Você pode ajustar a unidade ou abrir outro modelo.';
+
+export interface InspectionViewState {
+  camera: InspectionCameraState;
+  section: InspectionSectionState | null;
+}
 
 export class Game {
   private view: View = { ...initialView };
@@ -28,6 +34,7 @@ export class Game {
   private stage = new Scenery();
   private camera = new T.PerspectiveCamera(44, 1, 0.055, 1100);
   private inspection: InspectionCamera;
+  private inspectionSection?: InspectionSection;
   private inspectionActors?: { pilot: boolean; drone: boolean };
   private inspectionSelection?: InspectionSelection;
   private inspectionTarget?: InspectionPiece;
@@ -656,6 +663,7 @@ export class Game {
     if (!scene || this.inspectionSelection) return false;
     if (entry === 'walk') this.runClock.stop();
     this.inspection.open(scene.box);
+    this.inspectionSection = new InspectionSection(scene.box);
     const extra = scene.root.children.filter((node) => node !== scene.placement);
     this.inspectionSelection = new InspectionSelection(scene.asset.content, scene.asset.ifcFaceOwners, extra);
     this.stage.scene.add(this.inspectionSelection.objects);
@@ -673,6 +681,8 @@ export class Game {
       inspectionPreset: this.inspection.preset,
       inspectionPiece: null,
       inspectionVisibility: 'all',
+      inspectionSection: null,
+      inspectionSectionAxes: this.inspectionSection.availableAxes,
       aim: false,
       target: false,
       hint: '',
@@ -686,10 +696,41 @@ export class Game {
     this.inspection.setPreset(preset);
     this.patch({ inspectionPreset: this.inspection.preset });
   }
+  captureInspectionView(): InspectionViewState | null {
+    if (this.view.phase !== 'inspecting') return null;
+    const camera = this.inspection.snapshot();
+    return camera ? { camera, section: this.inspectionSection?.snapshot() ?? null } : null;
+  }
+  setInspectionSection(axis: SectionAxis) {
+    if (this.view.phase !== 'inspecting') return;
+    this.inspectionSection?.select(axis);
+    this.updateInspectionSection();
+  }
+  moveInspectionSection(step: number) {
+    if (this.view.phase !== 'inspecting') return;
+    this.inspectionSection?.move(step);
+    this.updateInspectionSection();
+  }
+  invertInspectionSection() {
+    if (this.view.phase !== 'inspecting') return;
+    this.inspectionSection?.invert();
+    this.updateInspectionSection();
+  }
+  clearInspectionSection() {
+    if (this.view.phase !== 'inspecting') return;
+    this.inspectionSection?.clear();
+    this.updateInspectionSection();
+  }
+  private updateInspectionSection() {
+    const section = this.inspectionSection;
+    if (this.inspectionBounds && section && !section.mayShow(this.inspectionBounds))
+      this.clearInspectionSelection();
+    this.patch({ inspectionSection: section?.controls() ?? null });
+  }
   private async pickInspection(x: number, y: number) {
     const selection = this.inspectionSelection;
     if (this.view.phase !== 'inspecting' || !selection) return;
-    const piece = selection.pick(x, y, this.inspection.camera);
+    const piece = selection.pick(x, y, this.inspection.camera, this.inspectionSection?.plane);
     if (!piece) {
       this.clearInspectionSelection();
       return;
@@ -773,7 +814,8 @@ export class Game {
     this.inspectionSelection?.dispose();
     this.inspectionDetails?.dispose();
     this.inspectionActors = this.inspectionSelection = this.inspectionDetails = undefined;
-    this.patch({ inspectionVisibility: 'all' });
+    this.inspectionSection = undefined;
+    this.patch({ inspectionVisibility: 'all', inspectionSection: null, inspectionSectionAxes: [] });
     this.stage.setInspection(false);
     if (this.player && original) {
       this.player.actor.root.visible = original.pilot;
@@ -1018,6 +1060,25 @@ export class Game {
     }
     return !!target && !empty;
   }
+  private renderInspection() {
+    const { renderer, stage, inspection } = this;
+    const planes = this.inspectionSection?.planes;
+    if (!planes?.length) {
+      renderer.render(stage.scene, inspection.camera);
+      return;
+    }
+    const previous = renderer.clippingPlanes, shadows = stage.sun.castShadow;
+    renderer.clippingPlanes = planes;
+    // O clipping global não entra no mapa de sombras do Three. Evita que a fachada
+    // retirada ainda escureça os elementos expostos pelo plano.
+    stage.sun.castShadow = false;
+    try {
+      renderer.render(stage.scene, inspection.camera);
+    } finally {
+      renderer.clippingPlanes = previous;
+      stage.sun.castShadow = shadows;
+    }
+  }
   private frame = (now: number) => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.frame);
@@ -1036,7 +1097,7 @@ export class Game {
       return;
     }
     if (this.inspectionSelection && (phase === 'inspecting' || phase === 'import')) {
-      this.renderer.render(this.stage.scene, this.inspection.camera);
+      this.renderInspection();
       if (this.firstInspectionFrame && phase === 'inspecting') {
         this.firstInspectionFrame = false;
         performance.mark('explorastruct:inspection-first-frame');

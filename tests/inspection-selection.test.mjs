@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test';
 import * as T from 'three';
 import { createServer } from 'vite';
 import { ifcFaceOwner } from '../src/import/ifc-data.ts';
+import { InspectionSection } from '../src/game/inspection-section.ts';
 
 let server, InspectionSelection;
 before(async () => {
@@ -245,4 +246,40 @@ test('o GLB instanciado renderiza só os sobreviventes sem mudar matrizes ou ide
   assert.equal(views.children.length, 0);
   assert.equal(mesh.layers.mask, 1);
   assert.equal(pick(selection, 3, 0)?.instanceId, 0);
+});
+
+test('o raycast atravessa a fachada recortada e mantém a identidade IFC do fundo', (t) => {
+  const root = new T.Group();
+  const front = new T.Mesh(geometry([[0, 0]]), material());
+  const inside = new T.Mesh(geometry([[0, 0]]), material());
+  front.position.z = 2;
+  inside.position.z = -2;
+  root.add(front, inside);
+  const cut = new InspectionSection(new T.Box3(new T.Vector3(-1, -1, -2), new T.Vector3(1, 1, 2)));
+  const selection = new InspectionSelection(root, new Map([
+    [front, Uint32Array.of(0, 17)], [inside, Uint32Array.of(0, 28)],
+  ]));
+  t.after(() => selection.dispose());
+  assert.equal(selection.pick(0, 0, camera, cut.plane)?.expressId, 17);
+  cut.select('z');
+  assert.equal(selection.pick(0, 0, camera, cut.plane)?.expressId, 28);
+  cut.invert();
+  assert.equal(selection.pick(0, 0, camera, cut.plane)?.expressId, 17);
+  cut.clear();
+  assert.equal(selection.pick(0, 0, camera, cut.plane)?.expressId, 17);
+});
+
+test('no GLB a parte visível do mesmo triângulo continua selecionável', (t) => {
+  const root = new T.Group();
+  const part = new T.Mesh(geometry([[0, 0]]), material());
+  root.add(part);
+  const cut = new InspectionSection(new T.Box3(new T.Vector3(-1, -1, -1), new T.Vector3(1, 1, 1)));
+  cut.select('y');
+  const selection = new InspectionSelection(root);
+  t.after(() => selection.dispose());
+  assert.equal(selection.pick(0, 0.02, camera, cut.plane), null);
+  assert.equal(selection.pick(0, -0.02, camera, cut.plane)?.mesh, part);
+  cut.invert();
+  assert.equal(selection.pick(0, 0.02, camera, cut.plane)?.mesh, part);
+  assert.equal(selection.pick(0, -0.02, camera, cut.plane), null);
 });

@@ -53,6 +53,8 @@ Clique ou toque em uma peça para destacá-la e abrir a ficha. No IFC, a ficha m
 
 Na ficha, **Ocultar peça** remove a seleção e libera a visão e o clique sobre os elementos atrás dela. **Isolar peça** mantém só a peça selecionada visível e a enquadra para orbitar em volta dela. **Restaurar visibilidade**, na barra superior, repõe o conjunto original em um clique. A visibilidade também volta ao normal ao sair da inspeção. As colisões e o arquivo não são alterados.
 
+Na barra **Corte**, escolha **Horizontal** para inspecionar pavimentos ou **Vertical X** ou **Vertical Z** para atravessar fachadas. Mova o controle de **Posição do corte**, indicado em metros no referencial do visualizador, onde Y é a altura. Use **Inverter lado** para trocar o que fica visível. Só é possível selecionar as partes que aparecem. **Desativar corte** remove o plano e mantém os filtros de ocultação ou isolamento. O recorte é visual e não afeta o arquivo nem a partida.
+
 Para experimentar, importe `public/modelos/pavilhao-de-concreto.ifc` e selecione uma viga e um pilar próximos. Depois importe `public/modelos/estacao-mare.glb` (gerado por `npm run modelo`) e selecione uma malha. Saia com **Voltar ao personagem/drone** ou, sem peça selecionada, com **Esc**. A exploração retoma do mesmo ponto, sem recarregar o cenário.
 
 ### Recorde do Desafio

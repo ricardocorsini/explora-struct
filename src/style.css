@@ -1474,6 +1474,39 @@ kbd {
   font-weight: 600;
   padding-inline: 5px;
 }
+.inspection-cut,
+.inspection-cut-position,
+.inspection-cut-track {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.inspection-cut {
+  flex-wrap: wrap;
+  border-top: 1px solid #b9d5c833;
+  padding-top: 6px;
+}
+.inspection-cut-position { flex-wrap: wrap; }
+.inspection-cut-position label,
+.inspection-cut-position output {
+  color: var(--muted);
+  font-size: 12px;
+}
+.inspection-cut-position output {
+  color: #ffe0a4;
+  font-variant-numeric: tabular-nums;
+}
+.inspection-cut-track input {
+  width: clamp(100px, 16vw, 200px);
+  margin: 0;
+  accent-color: var(--amber);
+  cursor: ew-resize;
+}
+.inspection-cut-track button { padding-inline: 5px; }
+.inspection-cut-track input:focus-visible {
+  outline: 2px solid #fff2b8;
+  outline-offset: 2px;
+}
 .inspection-help {
   grid-row: 3;
   flex-wrap: wrap;

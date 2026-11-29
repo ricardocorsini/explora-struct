@@ -72,7 +72,7 @@ async function checkCold(page, requests) {
   assert.equal((await entries(page, 'physics-preparation-start')).length, 0);
   assert.deepEqual(requests.filter(physicsRequest), []);
 }
-function wallWithoutFloor() {
+function wallData() {
   const positions = Buffer.alloc(4 * 3 * 4), indices = Buffer.alloc(6 * 2);
   [-2, 0, 0, 2, 0, 0, 2, 4, 0, -2, 4, 0].forEach((v, i) => positions.writeFloatLE(v, i * 4));
   [0, 1, 2, 0, 2, 3].forEach((v, i) => indices.writeUInt16LE(v, i * 2));
@@ -91,13 +91,51 @@ function wallWithoutFloor() {
       { bufferView: 1, count: 6, componentType: 5123, type: 'SCALAR' },
     ],
   };
+  return { doc, binary };
+}
+function glbPayload(name, doc, binary) {
   const json = Buffer.from(JSON.stringify(doc)), padding = Buffer.alloc((4 - json.length % 4) % 4, 32);
   const header = Buffer.alloc(20), chunk = Buffer.alloc(8);
   [0x46546c67, 2, 28 + json.length + padding.length + binary.length,
     json.length + padding.length, 0x4e4f534a].forEach((value, i) => header.writeUInt32LE(value, i * 4));
   chunk.writeUInt32LE(binary.length, 0);
   chunk.writeUInt32LE(0x004e4942, 4);
-  return { name: 'parede-sem-piso.glb', mimeType: 'model/gltf-binary', buffer: Buffer.concat([header, json, padding, chunk, binary]) };
+  return { name, mimeType: 'model/gltf-binary', buffer: Buffer.concat([header, json, padding, chunk, binary]) };
+}
+function wallWithoutFloor() {
+  const { doc, binary } = wallData();
+  return glbPayload('parede-sem-piso.glb', doc, binary);
+}
+function facadeAndInterior() {
+  const { doc, binary } = wallData();
+  doc.nodes = [
+    { mesh: 0, name: 'Fachada', translation: [0, 0, 2] },
+    { mesh: 1, name: 'Painel interior', translation: [0, 0, -2] },
+    { mesh: 0, name: 'Peça lateral', translation: [3.5, 0, 4], scale: [0.1, 0.1, 0.1] },
+  ];
+  doc.scenes[0].nodes = [0, 1, 2];
+  doc.meshes.push({ primitives: [{ ...doc.meshes[0].primitives[0], material: 1 }] });
+  doc.materials = [[0.85, 0.12, 0.08, 1], [0.06, 0.42, 0.86, 1]].map((baseColorFactor) => ({
+    doubleSided: true, pbrMetallicRoughness: { baseColorFactor, roughnessFactor: 1, metallicFactor: 0 },
+  }));
+  return glbPayload('fachada-e-interior.glb', doc, binary);
+}
+const pieceCard = (page) => page.getByRole('complementary', { name: 'Ficha da peça' });
+const cutSlider = (page) => page.getByRole('slider', { name: 'Posição do corte' });
+const inspectionCanvas = (page) => page.locator('main.inspecting canvas');
+const paint = (page) => page.evaluate(() => new Promise((resolve) =>
+  requestAnimationFrame(() => requestAnimationFrame(resolve))));
+async function selectAt(page, x, y) {
+  await paint(page);
+  const box = await inspectionCanvas(page).boundingBox();
+  await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+}
+async function expectPiece(page, name) {
+  await pieceCard(page).getByRole('heading', { name, exact: true }).waitFor();
+}
+async function moveCutTo(slider, ratio) {
+  const box = await slider.boundingBox();
+  await slider.click({ position: { x: box.width * ratio, y: box.height / 2 } });
 }
 
 test('o IFC do pavilhão aparece antes da física e entra no Passeio com escala e piso válidos', async (t) => {
@@ -172,5 +210,79 @@ test('a Estação Maré mantém a prévia, escolha de personagem e Desafio com f
   await page.getByLabel('Tempo do Desafio').waitFor();
   const kickoff = (await entries(page, 'physics-preparation-start')).at(-1);
   assert.deepEqual(kickoff.detail, { mode: 'game', metres: 1 });
+  assert.deepEqual(errors, []);
+});
+
+test('mover o corte vertical pela fachada expõe e seleciona um painel interior no GLB', async (t) => {
+  const { page, requests, errors } = await openPage(t);
+  await importFile(page, facadeAndInterior());
+  await firstInspection(page);
+  await button(page, 'Frontal').click();
+  await button(page, 'Vertical Z').click();
+  const slider = cutSlider(page);
+  await slider.press('End');
+  assert.equal(await slider.inputValue(), '1000');
+  await slider.press('ArrowLeft');
+  assert.equal(await slider.inputValue(), '999');
+  await paint(page);
+  const facade = await inspectionCanvas(page).screenshot();
+  await selectAt(page, 0.5, 0.5);
+  await expectPiece(page, 'Fachada');
+
+  await moveCutTo(slider, 0.42);
+  assert.ok(Number(await slider.inputValue()) < 600 && Number(await slider.inputValue()) > 250);
+  await pieceCard(page).waitFor({ state: 'detached' });
+  await paint(page);
+  assert.ok(!facade.equals(await inspectionCanvas(page).screenshot()), 'o corte deve aparecer na renderização');
+  await selectAt(page, 0.5, 0.5);
+  await expectPiece(page, 'Painel interior');
+
+  await button(page, 'Inverter lado').click();
+  await pieceCard(page).waitFor({ state: 'detached' });
+  await selectAt(page, 0.5, 0.5);
+  await expectPiece(page, 'Fachada');
+  await button(page, 'Voltar ao menu').click();
+  await button(page, 'Inspecionar modelo').click();
+  assert.equal(await button(page, 'Vertical Z').getAttribute('aria-pressed'), 'false');
+  await button(page, 'Frontal').click();
+  await selectAt(page, 0.5, 0.5);
+  await expectPiece(page, 'Fachada');
+  await checkCold(page, requests);
+  assert.deepEqual(errors, []);
+});
+
+test('o IFC permite inspecionar os dois lados do corte horizontal e recuperar a imagem completa', async (t) => {
+  const { page, errors } = await openPage(t);
+  await importFile(page, pavilion);
+  await firstInspection(page);
+  await button(page, 'Planta').click();
+  await paint(page);
+  const original = await inspectionCanvas(page).screenshot();
+  await selectAt(page, 0.3, 0.48);
+  await expectPiece(page, 'Laje da galeria');
+
+  await button(page, 'Horizontal').click();
+  await moveCutTo(cutSlider(page), 0.36);
+  assert.match(await cutSlider(page).getAttribute('aria-valuetext'), /Abaixo/);
+  await pieceCard(page).waitFor({ state: 'detached' });
+  await selectAt(page, 0.3, 0.48);
+  await expectPiece(page, 'Laje do térreo');
+
+  await button(page, 'Inverter lado').click();
+  assert.match(await cutSlider(page).getAttribute('aria-valuetext'), /Acima/);
+  await pieceCard(page).waitFor({ state: 'detached' });
+  await selectAt(page, 0.3, 0.48);
+  await expectPiece(page, 'Laje da galeria');
+  await button(page, 'Limpar seleção').click();
+  await button(page, 'Desativar corte').click();
+  await paint(page);
+  assert.ok(original.equals(await inspectionCanvas(page).screenshot()), 'desligar o corte deve restaurar a mesma vista');
+
+  await button(page, 'Horizontal').click();
+  await button(page, 'Passeio a pé').click();
+  await page.locator('main.playing .hud-top').waitFor();
+  await page.keyboard.press('i');
+  await button(page, 'Voltar ao personagem').waitFor();
+  assert.equal(await button(page, 'Horizontal').getAttribute('aria-pressed'), 'false');
   assert.deepEqual(errors, []);
 });
