@@ -1,22 +1,26 @@
 import * as T from 'three';
-import R from '@dimforge/rapier3d-compat';
 import { readAttempts, resolveOutcome, saveAttempt, type Attempt } from './attempts';
 import { Scenery } from './scenery';
 import { Input } from './input';
 import { cutRadii, findCutTarget, largeCharges, previewRing } from './cutter';
-import { Player } from './player';
-import { Mission, scanElevation } from './mission';
+import type { Player } from './player';
+import type { Mission } from './mission';
 import { AudioFX } from './audio';
-import { buildLevel, initEngines, FIXED, safeFloor, setLevelSpawn, type Level } from './level';
+import type { Level } from './level';
+import { ModelScene, validateSceneScale } from './model-scene';
 import { prepareModel, disposeDecoders, IfcDetailsReader, type PreparedModel } from '../import/model';
 import { metresPerUnit, modelFormat, type UnitChoice } from '../import/units';
-import { initialView, type Mode, type View } from './types';
+import { initialView, type ImportAction, type Mode, type View } from './types';
 import { AttemptClock, ChallengeRecords, courseKey } from './records';
 import { PilotStudio } from './pilot-studio';
 import { readPilot, type PilotId } from './pilots';
-import { releaseObject } from './art';
+import { avatar, releaseObject } from './art';
 import { InspectionCamera, type InspectionPreset } from './inspection-camera';
 import { InspectionSelection, type InspectionPiece } from './inspection-selection';
+
+type PlayRuntime = typeof import('./play-runtime');
+const afterPaint = () => new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+const preparationHelp = 'A inspeção continua disponível. Você pode ajustar a unidade ou abrir outro modelo.';
 
 export class Game {
   private view: View = { ...initialView };
@@ -30,23 +34,26 @@ export class Game {
   private inspectionBounds?: T.Box3;
   private inspectionDetails?: IfcDetailsReader;
   private inspectionVersion = 0;
+  private firstInspectionFrame = false;
   private input: Input;
   private audio = new AudioFX();
   private ring = previewRing();
   private cutRay = new T.Ray();
   private chest = new T.Vector3();
   private level?: Level;
-  private sourceFile?: File;
-  private modelId?: string;
-  private metresPerSourceUnit = 1;
+  private loaded?: ModelScene;
+  private preferredSpawn?: T.Vector3;
+  private runtime?: PlayRuntime;
   private player?: Player;
   private mission?: Mission;
   private studio?: PilotStudio;
+  private studioActor?: ReturnType<typeof avatar>;
   pilotPane: HTMLElement | null = null;
   private disposed = false;
   private pending?: PreparedModel;
   private request?: AbortController;
-  private returnTo: 'menu' | 'paused' = 'menu';
+  private preparing?: AbortController;
+  private returnTo: 'menu' | 'paused' | 'inspecting' = 'menu';
   private raf = 0;
   private prior = 0;
   private elapsed = 0;
@@ -153,6 +160,8 @@ export class Game {
     this.resize();
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
+      this.preparing?.abort();
+      this.discardImport();
       this.closeInspection();
       this.pause();
       this.finishAttempt('interrompida');
@@ -179,22 +188,24 @@ export class Game {
   private discardImport() {
     this.request?.abort();
     this.request = undefined;
-    if (this.pending) {
-      releaseObject(this.pending.content);
-      this.pending = undefined;
-    }
+    if (this.pending && this.pending !== this.loaded?.asset) releaseObject(this.pending.content);
+    this.pending = undefined;
   }
   async open(file?: File) {
-    if (this.view.phase !== 'import')
-      this.returnTo = this.view.phase === 'paused' ? 'paused' : 'menu';
+    if (this.disposed || this.preparing) return;
+    const phase = this.view.phase;
+    if (phase !== 'import')
+      this.returnTo = phase === 'paused' || phase === 'inspecting' ? phase : 'menu';
     this.discardImport();
     const request = new AbortController();
     this.request = request;
     try {
       if (file) {
         const format = modelFormat(file.name);
+        performance.mark('explorastruct:model-import-start');
         this.patch({
           phase: 'import',
+          adjustingUnits: false,
           importInfo: {
             filename: file.name,
             format,
@@ -226,8 +237,9 @@ export class Game {
       if (file) {
         this.patch({ importInfo: candidate.info, busy: '' });
       } else {
-        await initEngines();
-        if (!request.signal.aborted) this.usePrepared(1, false);
+        this.installModel(candidate, 1, 'm');
+        this.request = undefined;
+        this.menu();
       }
     } catch (err) {
       if (request.signal.aborted) return;
@@ -237,7 +249,7 @@ export class Game {
       } else {
         this.discardImport();
         this.patch({
-          phase: this.level ? this.returnTo : 'fatal',
+          phase: this.loaded ? this.returnTo : 'fatal',
           importInfo: null,
           busy: '',
           error: message,
@@ -254,68 +266,67 @@ export class Game {
   cancelImport() {
     if (this.view.phase !== 'import') return;
     this.discardImport();
-    this.patch({ phase: this.returnTo, importInfo: null, error: '', busy: '' });
+    this.patch({ phase: this.returnTo, importInfo: null, adjustingUnits: false, error: '', busy: '' });
   }
-  async confirmImport(play: boolean) {
-    const info = this.view.importInfo,
-      request = this.request;
-    if (!this.pending || !info || !request || this.view.busy) return;
+  confirmImport(action: ImportAction) {
+    const info = this.view.importInfo, asset = this.pending;
+    if (this.view.phase !== 'import' || !asset || !info?.choice || this.view.busy) return;
     const factor = metresPerUnit(info.choice, info.declared);
     if (factor === null) return;
-    if (play) this.audio.unlock();
-    this.patch({ busy: 'Preparando colisões e caminhos…', error: '' });
-    // Permite pintar o estado antes da geração síncrona da malha de navegação.
-    await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
-    if (request.signal.aborted) return;
+    if (action === 'inspect') performance.mark('explorastruct:inspection-requested');
     try {
-      this.usePrepared(factor, play);
+      this.installModel(asset, factor, info.choice);
+      this.request = undefined;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Não foi possível preparar a estrutura.';
-      if (this.pending) this.patch({ busy: '', error: message });
-      else this.patch({ phase: this.returnTo, importInfo: null, busy: '', error: message });
+      this.patch({ error: err instanceof Error ? err.message : 'Não foi possível abrir a estrutura.' });
+      return;
+    }
+    this.patch({ importInfo: null, adjustingUnits: false, error: '', busy: '' });
+    if (action === 'menu') this.menu();
+    else {
+      if (this.inspectionSelection) this.patch({ phase: 'inspecting' });
+      else this.beginInspection('model');
+      if (action === 'inspect') this.firstInspectionFrame = true;
+      else void this.play(this.view.mode);
     }
   }
-  private usePrepared(factor: number, play: boolean, layout?: Level['layout']) {
-    const source = this.pending!;
-    const candidate = buildLevel(source, factor, this.renderer, layout);
-    // A partir deste ponto a geometria pertence à fase, inclusive se a preparação falhar.
-    this.pending = undefined;
-    let player: Player | undefined, mission: Mission;
-    try {
-      player = new Player(candidate, new T.Group(), this.audio);
-      player.actor.setPilot(this.view.pilot);
-      player.scout.setEquipped(this.view.droneEquipped);
-      mission = new Mission(candidate, this.audio, (s) => this.hint(s));
-    } catch (err) {
-      player?.dispose();
-      candidate.dispose();
-      throw err;
+  private installModel(asset: PreparedModel, metres: number, unit: UnitChoice) {
+    validateSceneScale(asset, metres);
+    const current = this.loaded?.asset === asset ? this.loaded : undefined;
+    if (current?.metres === metres) {
+      current.unit = unit;
+      this.pending = undefined;
+      return;
     }
+    const scene = current ?? new ModelScene(asset, metres, unit, this.renderer);
     this.finishAttempt('interrompida');
-    this.releaseLevel();
-    this.level = candidate;
-    this.sourceFile = source.sourceFile;
-    this.modelId = source.modelId;
-    this.metresPerSourceUnit = factor;
-    this.player = player;
-    this.mission = mission;
-    this.stage.scene.add(candidate.model, player.actor.root, mission.root);
-    this.stage.fit(candidate.box, candidate.original);
+    if (current) {
+      this.closeInspection();
+      this.releaseLevel();
+      scene.setUnits(metres, unit);
+    } else {
+      this.releaseModel();
+      this.loaded = scene;
+      this.stage.scene.add(scene.root);
+    }
+    this.pending = this.preferredSpawn = undefined;
+    this.stage.fit(scene.box, asset.original);
     this.orbit = 0.72;
     this.elevation = 0.37;
     this.framing = 1;
     this.patch({
-      phase: 'menu',
-      importInfo: null,
-      model: candidate.title,
-      original: candidate.original,
-      total: mission.beacons.length,
-      mode: mission.beacons.length ? this.view.mode : 'tour',
+      model: scene.title,
+      original: asset.original,
+      gameReady: false,
+      total: 0,
       complete: 0,
       hearts: 3,
       time: 0,
       splits: [],
       record: this.courseRecord(),
+      damagePercent: null,
+      originalVolume: 0,
+      removedVolume: 0,
       recordResult: null,
       aim: false,
       target: false,
@@ -325,61 +336,68 @@ export class Game {
       busy: '',
     });
     this.preview();
-    if (play) this.startAttempt();
   }
   private courseRecord() {
-    const layout = this.level?.layout;
-    if (!this.modelId || !layout?.relays.length) {
+    const layout = this.level?.layout, scene = this.loaded;
+    if (!scene || !layout?.relays.length) {
       this.recordCourse = null;
       return null;
     }
-    this.recordCourse = courseKey(this.modelId, this.metresPerSourceUnit, layout);
+    this.recordCourse = courseKey(scene.asset.modelId, scene.metres, layout);
     return this.records.read(this.recordCourse, layout.relays.length);
   }
   private releaseLevel() {
-    if (!this.level) return;
-    this.closeInspection();
     this.player?.dispose();
     this.mission?.dispose();
-    this.level.model.removeFromParent();
-    this.level.dispose();
+    this.level?.dispose();
     this.level = undefined;
     this.player = undefined;
     this.mission = undefined;
+  }
+  private releaseModel() {
+    this.closeInspection();
+    this.releaseLevel();
+    this.loaded?.dispose();
+    this.loaded = undefined;
   }
   clearError() {
     this.patch({ error: '' });
   }
   openPilots() {
-    if (this.view.phase !== 'menu' || !this.player) return;
+    if (this.view.phase !== 'menu') return;
     this.input.clear();
-    this.studio = new PilotStudio(this.player.actor);
+    this.studioActor = avatar();
+    this.studioActor.setPilot(this.view.pilot);
+    this.studio = new PilotStudio(this.studioActor);
     this.marker.hidden = true;
     this.patch({ phase: 'pilots', previewPilot: this.view.pilot, hint: '' });
   }
   previewPilot(id: PilotId) {
     if (this.view.phase !== 'pilots') return;
-    this.player?.actor.setPilot(id);
+    this.studioActor?.setPilot(id);
     this.patch({ previewPilot: id });
   }
   rotatePilot(angle: number) {
     this.studio?.rotate(angle);
   }
   closePilots(confirm: boolean) {
-    if (this.view.phase !== 'pilots' || !this.player) return;
+    if (this.view.phase !== 'pilots') return;
     const pilot = confirm ? this.view.previewPilot : this.view.pilot;
-    this.studio?.dispose();
-    this.studio = undefined;
-    this.stage.scene.add(this.player.actor.root);
-    this.player.actor.setPilot(pilot);
+    this.disposeStudio();
+    this.player?.actor.setPilot(pilot);
     this.patch({ phase: 'menu', pilot, previewPilot: pilot });
     this.preview();
     if (confirm) {
       try { localStorage.setItem('vao-livre.piloto', pilot); } catch { /* Disponível nesta sessão. */ }
     }
   }
+  private disposeStudio() {
+    this.studio?.dispose();
+    if (this.studioActor) releaseObject(this.studioActor.root, true);
+    this.studio = this.studioActor = undefined;
+  }
   setMode(mode: Mode) {
-    if (this.view.phase !== 'menu' || (mode === 'game' && !this.view.total)) return;
+    if (this.view.phase !== 'menu' || (mode === 'game' && this.level && !this.view.total)) return;
     this.patch({ mode });
     this.mission?.showObjectives(mode === 'game');
   }
@@ -421,36 +439,108 @@ export class Game {
     }
     if (this.audio.enabled) this.audio.play('start');
   }
-  async play() {
+  async play(mode: Mode = this.view.mode) {
     const phase = this.view.phase;
-    if (!this.level || (phase !== 'menu' && phase !== 'won' && phase !== 'lost')) return;
+    const direct = phase === 'inspecting' && this.view.inspectionEntry === 'model';
+    const scene = this.loaded;
+    if (!scene || this.preparing || (!direct && phase !== 'menu' && phase !== 'won' && phase !== 'lost')) return;
     this.audio.unlock();
-    if (!this.level.hasCuts && this.level.measureDamage().removedVolume === 0) {
-      this.startAttempt();
+    if (this.level && !this.level.hasCuts && this.level.measureDamage().removedVolume === 0) {
+      this.enterMode(mode);
       return;
     }
-    const layout = this.level.layout;
-    this.discardImport();
+    const previousLayout = this.level?.layout;
+    const restoring = scene.hasGameplayCuts || !!previousLayout;
     const request = new AbortController();
-    this.request = request;
-    this.patch({ phase: 'loading', busy: 'Restaurando a estrutura…', error: '' });
+    this.preparing = request;
+    this.patch({
+      phase: direct ? 'inspecting' : 'loading',
+      busy: restoring ? 'Restaurando a estrutura…' : 'Preparando colisões e caminhos…',
+      error: '',
+    });
+    let replacement: ModelScene | undefined;
     try {
-      const source = await prepareModel(this.sourceFile, request.signal);
-      if (request.signal.aborted) {
-        releaseObject(source.content);
-        return;
+      // Deixa o estado de preparação chegar à tela antes do trabalho de colisão.
+      await afterPaint();
+      if (request.signal.aborted) return;
+      if (restoring) {
+        const asset = await prepareModel(scene.asset.sourceFile, request.signal);
+        if (request.signal.aborted) {
+          releaseObject(asset.content);
+          return;
+        }
+        try {
+          replacement = new ModelScene(asset, scene.metres, scene.unit, this.renderer);
+        } catch (err) {
+          releaseObject(asset.content);
+          throw err;
+        }
+        this.patch({ busy: 'Preparando colisões e caminhos…' });
       }
-      this.pending = source;
-      this.usePrepared(this.metresPerSourceUnit, true, layout);
+      performance.mark('explorastruct:physics-preparation-start', { detail: { mode, metres: scene.metres } });
+      const runtime = this.runtime ??= await import('./play-runtime');
+      await runtime.initEngines();
+      if (request.signal.aborted) return;
+      const build = () => runtime.buildLevel(replacement ?? scene, { previousLayout, preferredSpawn: this.preferredSpawn });
+      const level = !replacement && this.inspectionSelection
+        ? this.inspectionSelection.withUnfilteredModel(build)
+        : build();
+      let player: Player | undefined, mission: Mission;
+      try {
+        player = new runtime.Player(level, new T.Group(), this.audio);
+        player.actor.setPilot(this.view.pilot);
+        player.scout.setEquipped(this.view.droneEquipped);
+        mission = new runtime.Mission(level, this.audio, (s) => this.hint(s));
+        mission.showObjectives(false);
+        player.hide();
+      } catch (err) {
+        player?.dispose();
+        level.dispose();
+        throw err;
+      }
+      if (replacement) {
+        this.finishAttempt('interrompida');
+        this.releaseModel();
+        this.loaded = replacement;
+        this.stage.scene.add(replacement.root);
+        this.stage.fit(replacement.box, replacement.asset.original);
+        replacement = undefined;
+      }
+      this.level = level;
+      this.player = player;
+      this.mission = mission;
+      this.preferredSpawn = undefined;
+      this.stage.scene.add(player.actor.root, mission.root);
+      performance.mark('explorastruct:physics-ready', {
+        detail: { metres: scene.metres, spawn: level.layout.spawn.toArray() },
+      });
+      this.patch({ phase, busy: '', gameReady: true, total: mission.beacons.length, record: this.courseRecord() });
+      if (direct && !this.inspectionSelection && mode === 'game' && !mission.beacons.length)
+        this.beginInspection('model');
+      this.enterMode(mode);
+      if (!level.spawnAccepted && this.view.phase === 'playing')
+        this.hint('O ponto escolhido não está livre. A partida usa um ponto válido automático.');
     } catch (err) {
       if (request.signal.aborted) return;
-      this.discardImport();
+      const reason = err instanceof Error ? err.message : 'Não foi possível preparar a partida.';
       this.patch({
         phase,
         busy: '',
-        error: err instanceof Error ? err.message : 'Falha ao restaurar a estrutura.',
+        error: direct ? reason + ' ' + preparationHelp : reason,
       });
+    } finally {
+      replacement?.dispose();
+      if (this.preparing === request) this.preparing = undefined;
     }
+  }
+  private enterMode(mode: Mode) {
+    if (mode === 'game' && !this.mission?.beacons.length) {
+      this.patch({ mode: 'tour', error: 'O cenário não tem espaço para os objetivos do Desafio. Escolha Passeio a pé para explorar.' });
+      return;
+    }
+    this.closeInspection();
+    this.patch({ mode });
+    this.startAttempt();
   }
   private startAttempt() {
     if (!this.level || !this.mission || !this.player) return;
@@ -539,21 +629,47 @@ export class Game {
   }
   startInspection() {
     const { phase, mode } = this.view;
-    const player = this.player, level = this.level;
-    if (mode !== 'tour' || (phase !== 'playing' && phase !== 'paused') || !player || !level)
+    if (mode !== 'tour' || (phase !== 'playing' && phase !== 'paused') || !this.level)
       return false;
-    this.runClock.stop();
-    this.inspection.open(level.box);
-    const extra = level.model.children.filter((node) => node !== level.inspectionRoot.parent);
-    this.inspectionSelection = new InspectionSelection(level.inspectionRoot, level.ifcFaceOwners, extra);
+    return this.beginInspection('walk');
+  }
+  inspectModel() {
+    if (this.view.phase === 'menu') this.beginInspection('model');
+  }
+  adjustInspectionUnit() {
+    const scene = this.loaded;
+    if (this.view.phase !== 'inspecting' || this.view.inspectionEntry !== 'model' ||
+        this.preparing || !scene?.asset.sourceFile) return;
+    this.discardImport();
+    this.returnTo = 'inspecting';
+    this.pending = scene.asset;
+    this.patch({
+      phase: 'import',
+      importInfo: { ...scene.asset.info, choice: scene.unit },
+      adjustingUnits: true,
+      busy: '',
+      error: '',
+    });
+  }
+  private beginInspection(entry: View['inspectionEntry']) {
+    const scene = this.loaded, player = this.player;
+    if (!scene || this.inspectionSelection) return false;
+    if (entry === 'walk') this.runClock.stop();
+    this.inspection.open(scene.box);
+    const extra = scene.root.children.filter((node) => node !== scene.placement);
+    this.inspectionSelection = new InspectionSelection(scene.asset.content, scene.asset.ifcFaceOwners, extra);
     this.stage.scene.add(this.inspectionSelection.objects);
-    const { root, scout } = player.actor;
-    this.inspectionActors = { pilot: root.visible, drone: scout.root.visible };
-    root.visible = scout.root.visible = false;
+    if (player) {
+      const { root, scout } = player.actor;
+      this.inspectionActors = { pilot: root.visible, drone: scout.root.visible };
+      root.visible = scout.root.visible = false;
+    }
+    this.mission?.showObjectives(false);
     this.stage.setInspection(true);
     this.marker.hidden = true;
     this.patch({
       phase: 'inspecting',
+      inspectionEntry: entry,
       inspectionPreset: this.inspection.preset,
       inspectionPiece: null,
       inspectionVisibility: 'all',
@@ -596,8 +712,9 @@ export class Game {
     const key = { format: 'IFC' as const, expressId: piece.expressId };
     this.patch({ inspectionPiece: { ...key, status: 'loading' } });
     try {
-      if (!this.sourceFile) throw Error('O arquivo IFC não está disponível.');
-      const details = await (this.inspectionDetails ??= new IfcDetailsReader(this.sourceFile)).get(piece.expressId);
+      const source = this.loaded?.asset.sourceFile;
+      if (!source) throw Error('O arquivo IFC não está disponível.');
+      const details = await (this.inspectionDetails ??= new IfcDetailsReader(source)).get(piece.expressId);
       if (version === this.inspectionVersion)
         this.patch({ inspectionPiece: { ...key, status: 'ready', details } });
     } catch {
@@ -639,13 +756,18 @@ export class Game {
     this.inspection.fit(selection ? this.inspectionBounds : undefined);
   }
   leaveInspection() {
-    if (this.view.phase !== 'inspecting') return;
+    if (this.view.phase !== 'inspecting' || this.preparing) return;
+    if (this.view.inspectionEntry === 'model') {
+      this.menu();
+      return;
+    }
     this.closeInspection();
     this.enter();
   }
   private closeInspection() {
     const original = this.inspectionActors;
-    if (!original) return;
+    if (!this.inspectionSelection) return;
+    this.firstInspectionFrame = false;
     this.inspection.close();
     this.clearInspectionSelection();
     this.inspectionSelection?.dispose();
@@ -653,7 +775,7 @@ export class Game {
     this.inspectionActors = this.inspectionSelection = this.inspectionDetails = undefined;
     this.patch({ inspectionVisibility: 'all' });
     this.stage.setInspection(false);
-    if (this.player) {
+    if (this.player && original) {
       this.player.actor.root.visible = original.pilot;
       this.player.actor.scout.root.visible = original.drone;
     }
@@ -695,7 +817,7 @@ export class Game {
       this.menu();
   }
   pickSpawn() {
-    if (this.view.phase !== 'menu') return;
+    if (this.view.phase !== 'menu' || !this.loaded) return;
     this.input.clear();
     this.orbit = 0.54;
     this.elevation = 0.88;
@@ -704,28 +826,34 @@ export class Game {
     this.preview();
   }
   private place(x: number, y: number) {
-    if (!this.level || this.view.phase !== 'placing') return;
+    const scene = this.loaded, level = this.level, runtime = this.runtime;
+    if (!scene || this.view.phase !== 'placing') return;
     this.camera.updateMatrixWorld();
     const ray = new T.Raycaster();
     ray.setFromCamera(new T.Vector2(x, y), this.camera);
-    const r = new R.Ray(ray.ray.origin, ray.ray.direction);
-    const hit = this.level.terrain.castRayAndGetNormal(r, this.camera.far, true);
-    const point =
-      hit && hit.normal.y > 0.63
-        ? safeFloor(
-            this.level.world,
-            ray.ray.at(hit.timeOfImpact, new T.Vector3()),
-            this.level.terrain,
-          )
+    ray.far = this.camera.far;
+    let point: T.Vector3 | null;
+    if (level && runtime) {
+      const r = new runtime.Rapier.Ray(ray.ray.origin, ray.ray.direction);
+      const hit = level.terrain.castRayAndGetNormal(r, ray.far, true);
+      point = hit && hit.normal.y > 0.63
+        ? runtime.safeFloor(level.world, ray.ray.at(hit.timeOfImpact, new T.Vector3()), level.terrain)
         : null;
+    } else point = scene.floorCandidate(ray);
     if (!point) {
       this.hint('Escolha a face superior de uma laje com espaço livre.');
       return;
     }
-    setLevelSpawn(this.level, point);
-    if (!this.level.authored) {
+    if (!level || !runtime) {
+      this.preferredSpawn = point;
+      this.menu();
+      this.hint('Ponto marcado. O espaço para caminhar será conferido ao iniciar.');
+      return;
+    }
+    runtime.setLevelSpawn(level, point);
+    if (!level.authored) {
       this.mission?.dispose();
-      this.mission = new Mission(this.level, this.audio, (s) => this.hint(s));
+      this.mission = new runtime.Mission(level, this.audio, (s) => this.hint(s));
       this.stage.scene.add(this.mission.root);
       this.patch({
         total: this.mission.beacons.length,
@@ -746,12 +874,12 @@ export class Game {
     this.patch({ hint: s });
   }
   private preview() {
-    if (!this.level || !this.player) return;
-    this.player.hide();
-    this.mission!.showObjectives(this.view.mode === 'game');
-    const own = this.level.original,
+    if (!this.loaded) return;
+    this.player?.hide();
+    this.mission?.showObjectives(this.view.mode === 'game');
+    const own = this.loaded.asset.original,
       placing = this.view.phase === 'placing',
-      box = this.level.box;
+      box = this.loaded.box;
     const size = box.getSize(this.dir),
       aspect = this.camera.aspect;
     const fov = own ? 40 : 45;
@@ -827,7 +955,7 @@ export class Game {
         else direction = p.y > 0 ? ' · olhe para cima' : ' · olhe para baixo';
       }
       text = 'Relé ' + (index + 1) + ' · ' + distance + ' · ' +
-        scanElevation(location.y - this.player.feet.y) + direction;
+        this.runtime!.scanElevation(location.y - this.player.feet.y) + direction;
     }
     const x = outside ? 50 : 50 + p.x * 50;
     // Mantém a legenda inteira dentro da tela quando o alvo se aproxima da borda.
@@ -842,19 +970,20 @@ export class Game {
     this.patch({ largeCut: false });
   }
   private aimCutter(level: Level, player: Player, now: number) {
+    const { Rapier } = this.runtime!;
     const released = this.input.cut.takeReleased();
     const size = released ?? this.input.cut.sizeAt(now);
     const ray = this.cutRay;
     ray.origin.copy(this.camera.position);
     this.camera.getWorldDirection(ray.direction);
-    const distance = level.terrain.castRay(new R.Ray(ray.origin, ray.direction), 18, false);
+    const distance = level.terrain.castRay(new Rapier.Ray(ray.origin, ray.direction), 18, false);
     let target = findCutTarget(level.cuttable, ray, distance);
     if (target) {
       this.chest.copy(player.feet);
       this.chest.y += 1.2;
       const line = this.dir.subVectors(target.point, this.chest);
       const reach = line.length();
-      const block = level.terrain.castRay(new R.Ray(this.chest, line.normalize()), reach, false);
+      const block = level.terrain.castRay(new Rapier.Ray(this.chest, line.normalize()), reach, false);
       if (reach > 12 || (block >= 0 && block < reach - 0.04)) target = null;
     }
     player.setSight(target?.point ?? null);
@@ -899,18 +1028,27 @@ export class Game {
     if (this.view.hint && this.clock > this.hintUntil) this.patch({ hint: '' });
     const level = this.level,
       player = this.player,
-      mission = this.mission;
-    if (!level || !player || !mission) return;
+      mission = this.mission,
+      runtime = this.runtime;
     const phase = this.view.phase;
     if (phase === 'pilots') {
       if (this.pilotPane) this.studio?.render(this.renderer, this.pilotPane, dt, this.clock);
       return;
     }
-    if (phase === 'inspecting') {
+    if (this.inspectionSelection && (phase === 'inspecting' || phase === 'import')) {
       this.renderer.render(this.stage.scene, this.inspection.camera);
+      if (this.firstInspectionFrame && phase === 'inspecting') {
+        this.firstInspectionFrame = false;
+        performance.mark('explorastruct:inspection-first-frame');
+        performance.measure(
+          'explorastruct:time-to-inspection', 'explorastruct:inspection-requested', 'explorastruct:inspection-first-frame',
+        );
+      }
       return;
     }
-    if (phase === 'playing') {
+    if (!this.loaded) return;
+    if (phase === 'playing' && level && player && mission && runtime) {
+      const { FIXED } = runtime;
       const drone = player.scout;
       if (this.input.toggleDrone) {
         this.input.toggleDrone = false;
@@ -1003,7 +1141,7 @@ export class Game {
         this.input.lookX = this.input.lookY = this.input.zoom = 0;
       } else this.orbit += dt * 0.013;
       this.preview();
-      mission.frame(this.clock, dt);
+      mission?.frame(this.clock, dt);
     }
     this.guide();
     this.stage.animate(this.clock, this.camera);
@@ -1013,12 +1151,13 @@ export class Game {
     window.removeEventListener('pagehide', this.onPageHide);
     this.finishAttempt('interrompida');
     this.disposed = true;
+    this.preparing?.abort();
     this.discardImport();
     cancelAnimationFrame(this.raf);
     this.input.dispose();
-    this.studio?.dispose();
+    this.disposeStudio();
     this.observer.disconnect();
-    this.releaseLevel();
+    this.releaseModel();
     disposeDecoders();
     this.audio.dispose();
     releaseObject(this.stage.scene);

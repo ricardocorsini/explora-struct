@@ -1,4 +1,4 @@
-import { ArrowLeft, BoxSelect, Eye, EyeOff, Focus, ScanLine, X } from 'lucide-react';
+import { ArrowLeft, BoxSelect, Crosshair, Eye, EyeOff, Focus, FolderOpen, LoaderCircle, MapPin, Ruler, ScanLine, X } from 'lucide-react';
 import type { Game } from './game/game';
 import { inspectionPresets, type InspectionPreset } from './game/inspection-camera';
 import type { InspectionPieceView, View } from './game/types';
@@ -74,8 +74,9 @@ function PieceCard({ piece, game, isolated }: { piece: InspectionPieceView; game
   );
 }
 
-export function InspectionPanel({ game, view }: { game: Game; view: View }) {
+export function InspectionPanel({ game, view, onPick }: { game: Game; view: View; onPick: () => void }) {
   const perspective = view.inspectionPreset === 'perspective';
+  const direct = view.inspectionEntry === 'model';
   return (
     <>
       <header className="inspection-toolbar">
@@ -101,11 +102,46 @@ export function InspectionPanel({ game, view }: { game: Game; view: View }) {
                 <Eye aria-hidden="true" /> Restaurar visibilidade
               </button>
             )}
-            <button type="button" className="inspection-back" data-pad onClick={() => game.leaveInspection()}>
-              <ArrowLeft aria-hidden="true" /> {view.flying ? 'Voltar ao drone' : 'Voltar ao personagem'}
+            <button type="button" className="inspection-back" data-pad disabled={!!view.busy}
+              onClick={() => game.leaveInspection()}>
+              <ArrowLeft aria-hidden="true" /> {direct ? 'Voltar ao menu' : view.flying ? 'Voltar ao drone' : 'Voltar ao personagem'}
             </button>
           </div>
         </div>
+        {direct && (
+          <>
+            <div className="inspection-entry-actions" role="group" aria-label="Explorar ou trocar o modelo">
+              <button type="button" data-pad disabled={!!view.busy} onClick={() => void game.play('tour')}>
+                <MapPin aria-hidden="true" /> Passeio a pé
+              </button>
+              <button type="button" data-pad disabled={!!view.busy || (view.gameReady && !view.total)}
+                onClick={() => void game.play('game')}>
+                <Crosshair aria-hidden="true" /> Desafio
+              </button>
+              {!view.original && (
+                <button type="button" data-pad disabled={!!view.busy} onClick={() => game.adjustInspectionUnit()}>
+                  <Ruler aria-hidden="true" /> Ajustar unidade
+                </button>
+              )}
+              <button type="button" data-pad disabled={!!view.busy} onClick={onPick}>
+                <FolderOpen aria-hidden="true" /> Abrir outro modelo
+              </button>
+            </div>
+            {view.busy && (
+              <p className="inspection-preparing" role="status">
+                <LoaderCircle aria-hidden="true" /> {view.busy}
+              </p>
+            )}
+            {view.error && (
+              <div className="inspection-error" role="alert">
+                <span>{view.error}</span>
+                <button type="button" data-pad aria-label="Fechar aviso" onClick={() => game.clearError()}>
+                  <X aria-hidden="true" />
+                </button>
+              </div>
+            )}
+          </>
+        )}
         <div className="inspection-views" role="group" aria-label="Vistas técnicas">
           <span className="micro" aria-hidden="true">Vistas</span>
           {presets.map((preset) => (

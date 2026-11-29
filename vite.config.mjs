@@ -9,10 +9,13 @@ export default defineConfig({
     chunkSizeWarningLimit: 4000,
     rollupOptions: {
       output: {
-        manualChunks: {
-          physics: ['@dimforge/rapier3d-compat'],
-          navigation: ['recast-navigation', 'recast-navigation/generators'],
-          renderer: ['three'],
+        // Não deixa o preload do visualizador arrastar helpers para os chunks da partida.
+        onlyExplicitManualChunks: true,
+        manualChunks(id) {
+          const path = id.replaceAll('\\', '/');
+          if (path.includes('/node_modules/@dimforge/rapier3d-compat/')) return 'physics';
+          if (/\/node_modules\/(?:recast-navigation|@recast-navigation)\//.test(path)) return 'navigation';
+          if (path.includes('/node_modules/three/')) return 'renderer';
         },
       },
     },

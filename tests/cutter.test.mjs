@@ -6,7 +6,7 @@ import { createServer } from 'vite';
 import { CutTrigger } from '../src/game/input.ts';
 import { findCutTarget } from '../src/game/cutter.ts';
 
-let server, buildLevel, Mission, ShoulderBoom;
+let server, buildLevel, ModelScene, Mission, ShoulderBoom;
 before(async () => {
   server = await createServer({
     configFile: false,
@@ -17,6 +17,7 @@ before(async () => {
   const engine = await server.ssrLoadModule('/src/game/level.ts');
   await engine.initEngines();
   buildLevel = engine.buildLevel;
+  ({ ModelScene } = await server.ssrLoadModule('/src/game/model-scene.ts'));
   ({ ShoulderBoom } = await server.ssrLoadModule('/src/game/camera.ts'));
   ({ Mission } = await server.ssrLoadModule('/src/game/mission.ts'));
 });
@@ -48,7 +49,7 @@ function scene(t, scale) {
   const floor = new T.Mesh(new T.BoxGeometry(12 / scale, 0.3 / scale, 12 / scale));
   floor.position.y = -0.15 / scale;
   root.add(wall, floor);
-  const level = buildLevel(
+  const model = new ModelScene(
     {
       content: root,
       bounds: new T.Box3().setFromObject(root),
@@ -56,9 +57,14 @@ function scene(t, scale) {
       info: { filename: 'recortes.glb' },
     },
     scale,
+    scale === 1 ? 'm' : 'mm',
     null,
   );
-  t.after(() => level.dispose());
+  const level = buildLevel(model);
+  t.after(() => {
+    level.dispose();
+    model.dispose();
+  });
   return level;
 }
 

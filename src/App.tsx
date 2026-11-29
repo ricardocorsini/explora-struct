@@ -187,6 +187,7 @@ function App() {
   }
   const isMenu = v.phase === 'menu',
     isPlay = v.phase === 'playing',
+    directInspection = v.phase === 'inspecting' && v.inspectionEntry === 'model',
     lost = v.phase === 'lost',
     won = v.phase === 'won',
     isOverlay = v.phase === 'paused' || won || lost;
@@ -217,7 +218,7 @@ function App() {
       onDrop={(e) => {
         e.preventDefault();
         const f = e.dataTransfer.files[0];
-        if (f && (isMenu || v.phase === 'paused' || v.phase === 'import') && !help)
+        if (f && (isMenu || v.phase === 'paused' || v.phase === 'import' || (directInspection && !v.busy)) && !help)
           void game.current?.open(f);
       }}
     >
@@ -276,7 +277,7 @@ function App() {
             <div className="mode-switch" aria-label="Modo de jogo">
               <button
                 data-pad
-                disabled={!v.total}
+                disabled={v.gameReady && !v.total}
                 aria-pressed={v.mode === 'game'}
                 onClick={() => game.current?.setMode('game')}
               >
@@ -350,6 +351,10 @@ function App() {
                 )}
               </div>
               <div className="model-actions">
+                <button data-pad title="Inspecionar modelo" aria-label="Inspecionar modelo"
+                  onClick={() => game.current?.inspectModel()}>
+                  <ScanLine />
+                </button>
                 <button
                   data-pad
                   title="Escolher ponto de partida"
@@ -376,7 +381,7 @@ function App() {
       {v.phase === 'pilots' && game.current && (
         <PilotSelector game={game.current} selected={v.previewPilot} />
       )}
-      {v.phase === 'inspecting' && game.current && <InspectionPanel game={game.current} view={v} />}
+      {v.phase === 'inspecting' && game.current && <InspectionPanel game={game.current} view={v} onPick={openFile} />}
       {isPlay && (
         <>
           <div className="hud-top">
@@ -697,12 +702,13 @@ function App() {
       {v.phase === 'import' && v.importInfo && (
         <ImportDialog
           info={v.importInfo}
+          adjusting={v.adjustingUnits}
           busy={v.busy}
           error={v.error}
           onCancel={() => game.current?.cancelImport()}
           onPick={openFile}
           onUnit={(unit) => game.current?.selectUnit(unit)}
-          onUse={(play) => void game.current?.confirmImport(play)}
+          onUse={(action) => game.current?.confirmImport(action)}
         />
       )}
       {v.phase === 'loading' && (
@@ -732,7 +738,7 @@ function App() {
           </div>
         </div>
       )}
-      {v.error && v.phase !== 'fatal' && v.phase !== 'import' && (
+      {v.error && v.phase !== 'fatal' && v.phase !== 'import' && !directInspection && (
         <div className="error-toast" role="alert">
           <CircleHelp />
           <span>{v.error}</span>

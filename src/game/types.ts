@@ -8,6 +8,7 @@ import type { IfcPieceDetails } from '../import/ifc-data';
 export type Phase =
   'pilots' | 'import' | 'loading' | 'menu' | 'playing' | 'paused' | 'inspecting' | 'won' | 'lost' | 'placing' | 'fatal';
 export type Mode = 'game' | 'tour';
+export type ImportAction = 'inspect' | 'play' | 'menu';
 export type CutSize = 'drone' | 'pilot';
 export type Tool = 'pulse' | 'cutter';
 export type InspectionPieceView =
@@ -22,7 +23,10 @@ export interface View {
   largeCut: boolean;
   phase: Phase;
   importInfo: ImportInfo | null;
+  adjustingUnits: boolean;
   mode: Mode;
+  gameReady: boolean;
+  inspectionEntry: 'model' | 'walk';
   inspectionPreset: InspectionPreset;
   inspectionPiece: InspectionPieceView | null;
   inspectionVisibility: InspectionVisibilityState;
@@ -62,14 +66,17 @@ export const initialView: View = {
   largeCharges: 0,
   largeCut: false,
   importInfo: null,
+  adjustingUnits: false,
   mode: 'game',
+  gameReady: false,
+  inspectionEntry: 'model',
   inspectionPreset: 'perspective',
   inspectionPiece: null,
   inspectionVisibility: 'all',
   model: 'Estação Maré',
   original: true,
   complete: 0,
-  total: 3,
+  total: 0,
   damagePercent: null,
   originalVolume: 0,
   removedVolume: 0,

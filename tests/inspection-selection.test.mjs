@@ -165,6 +165,12 @@ test('ocultar na frente limpa o destaque e permite selecionar atrás sem ocultar
   assert.equal(selection.highlight.children.length, 0);
   assert.equal(pick(selection, 0, 0)?.expressId, 33);
   assert.equal(pick(selection, 2, 0)?.expressId, 32);
+  assert.throws(() => selection.withUnfilteredModel(() => {
+    assert.equal(batch.geometry.groups, groupsBefore);
+    assert.equal(pick(selection, 0, 0)?.expressId, 33); // A seleção conserva seu filtro.
+    throw Error('Sem piso');
+  }), /Sem piso/);
+  assert.deepEqual(batch.geometry.groups, [{ start: 3, count: 3, materialIndex: 0 }]);
   selection.hide(pick(selection, 0, 0));
   assert.equal(pick(selection, 0, 0), null);
   selection.dispose();

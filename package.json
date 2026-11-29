@@ -10,6 +10,7 @@
     "dev": "vite",
     "check": "tsc --noEmit",
     "test": "node --experimental-transform-types --test tests/*.test.mjs",
+    "test:navigation": "node --test tests/navigation/*.test.mjs",
     "prebuild": "npm run modelo",
     "build": "npm run check && vite build",
     "modelo": "node scripts/gerar-estacao.mjs",
@@ -34,6 +35,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@types/three": "0.180.0",
+    "playwright": "1.58.2",
     "typescript": "5.9.3",
     "vite": "7.2.2"
   },
