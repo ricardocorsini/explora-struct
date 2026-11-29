@@ -63,6 +63,10 @@ Use **Medir** e marque dois pontos na geometria visível. A prévia indica **Vé
 
 Para reproduzir, abra o **Pavilhão de Concreto** com a unidade declarada, selecione **Planta** e filtre **Galeria → Lajes · IfcSlab**. Marque os dois vértices de uma borda longa da laje para obter **12 m**, **1.200 cm** ou **12.000 mm**. O teste de navegação também importa um GLB em centímetros e mede a altura livre de **3 m** entre a aresta superior do piso e a inferior da viga na vista **Frontal**.
 
+Abra ou recolha o **Minimapa** pelo botão ou pela tecla **M**. Em **Inspecionar**, escolha a planta geral ou um pavimento do IFC e use **Enquadrar no visualizador** para vê-lo em planta. Marque um ponto no mapa e escolha **Começar passeio aqui**. Se faltar piso ou espaço para o piloto, a inspeção permanece aberta. Durante o **Passeio** e o **Desafio**, a marca acompanha a posição e a direção da vista do piloto ou do drone, e o pavimento de referência muda com a altura do personagem. A planta do GLB mostra o contorno geral e as alturas, mesmo sem pavimentos cadastrados. As alturas são relativas à base do cenário e −Z é o topo da planta.
+
+No **Pavilhão de Concreto**, escolha **Galeria** no minimapa, enquadre a planta e marque um ponto na laje superior. O teste de navegação também usa uma cópia do IFC com a escada desobstruída para verificar a troca de **Térreo** para **Galeria** enquanto o piloto caminha, sem reiniciar a partida.
+
 Para experimentar, importe `public/modelos/pavilhao-de-concreto.ifc` e selecione uma viga e um pilar próximos. Depois importe `public/modelos/estacao-mare.glb` (gerado por `npm run modelo`) e selecione uma malha. Saia com **Voltar ao personagem/drone** ou, sem peça selecionada, com **Esc**. A exploração retoma do mesmo ponto, sem recarregar o cenário.
 
 ### Recorde do Desafio

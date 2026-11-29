@@ -9,6 +9,7 @@ import { generateSoloNavMesh } from 'recast-navigation/generators';
 import { releaseObject, sign } from './art';
 import { MAX_TRIANGLES } from '../import/units';
 import type { ModelScene } from './model-scene';
+import type { MapPoint } from './minimap';
 
 export const RADIUS = 0.3,
   HALF = 0.53,
@@ -145,7 +146,7 @@ export function safeFloor(world: R.World, candidate: T.Vector3, terrain: R.Colli
 }
 
 export function ifcStoreySpawn(
-  { asset }: ModelScene, world: R.World, terrain: R.Collider, storeyId: number,
+  { asset, box }: ModelScene, world: R.World, terrain: R.Collider, storeyId: number, at?: MapPoint,
 ) {
   const spatial = asset.ifcSpatial;
   const storey = spatial?.storeys.find((item) => item.expressId === storeyId);
@@ -158,6 +159,8 @@ export function ifcStoreySpawn(
   }
   const options: { point: T.Vector3; area: number }[] = [];
   const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3(), normal = new T.Vector3();
+  const ab = new T.Vector3(), ac = new T.Vector3(), contact = new T.Vector3();
+  const ray = at && new T.Ray(new T.Vector3(at.x, box.max.y + 1, at.z), down);
   asset.content.updateWorldMatrix(true, true);
   for (const [mesh, owners] of asset.ifcFaceOwners ?? []) {
     const ix = mesh.geometry.index;
@@ -169,22 +172,35 @@ export function ifcStoreySpawn(
       const end = Math.min(count, (owners[i + 2] ?? count / 3) * 3);
       for (let j = owners[i] * 3; j < end; j += 3) {
         vertex(j, a);
-        vertex(j + 1, b).sub(a);
-        vertex(j + 2, c).sub(a);
-        normal.crossVectors(b, c);
+        vertex(j + 1, b);
+        vertex(j + 2, c);
+        normal.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a));
         const area = normal.length() / 2;
-        if (area >= 0.0001 && normal.y >= area * 1.4)
-          options.push({ point: a.clone().addScaledVector(b, 1 / 3).addScaledVector(c, 1 / 3), area });
+        if (area < 0.0001 || normal.y < area * 1.4) continue;
+        const point = ray ? ray.intersectTriangle(a, b, c, true, contact)?.clone()
+          : a.clone().add(b).add(c).multiplyScalar(1 / 3);
+        if (point) options.push({ point, area });
       }
     }
   }
-  options.sort((a, b) => b.area - a.area);
+  options.sort(at ? (a, b) => b.point.y - a.point.y : (a, b) => b.area - a.area);
   for (const { point } of options.slice(0, 250)) {
     const feet = safeFloor(world, point, terrain);
     // O raio do validador é mais longo que a tolerância. Não aceite um piso vizinho.
     if (feet && Math.abs(feet.y - floorLift - point.y) < 0.02) return feet;
   }
+  if (at) throw Error('O ponto marcado não tem piso caminhável com espaço livre em “' + storey.name + '”.');
   throw Error('O pavimento “' + storey.name + '” não tem um piso associado com espaço livre para o personagem.');
+}
+
+export function minimapSpawn(
+  scene: ModelScene, world: R.World, terrain: R.Collider, at: MapPoint, storeyId?: number,
+) {
+  if (storeyId !== undefined) return ifcStoreySpawn(scene, world, terrain, storeyId, at);
+  const floor = scene.floorCandidate(new T.Raycaster(new T.Vector3(at.x, scene.box.max.y + 1, at.z), down));
+  const spawn = floor && safeFloor(world, floor, terrain);
+  if (floor && spawn && Math.abs(spawn.y - floorLift - floor.y) < 0.02) return spawn;
+  throw Error('O ponto marcado no minimapa não tem piso caminhável com espaço livre.');
 }
 
 function autoSpawn(
@@ -331,8 +347,8 @@ function navigation(positions: Float32Array, indices: Uint32Array, dim: T.Vector
 /** Monta só a partida. O chamador continua dono do modelo visual em caso de erro. */
 export function buildLevel(
   scene: ModelScene,
-  { previousLayout, preferredSpawn, storeyId }:
-    { previousLayout?: Layout; preferredSpawn?: T.Vector3; storeyId?: number } = {},
+  { previousLayout, preferredSpawn, storeyId, mapPoint }:
+    { previousLayout?: Layout; preferredSpawn?: T.Vector3; storeyId?: number; mapPoint?: MapPoint } = {},
 ): Level {
   const { asset, root: model, placement, box } = scene;
   const dim = box.getSize(new T.Vector3());
@@ -388,7 +404,8 @@ export function buildLevel(
       R.ColliderDesc.trimesh(positions, indices, R.TriMeshFlags.FIX_INTERNAL_EDGES),
     );
     world.step();
-    const storeySpawn = storeyId === undefined ? undefined : ifcStoreySpawn(scene, world, terrain, storeyId);
+    const storeySpawn = mapPoint ? minimapSpawn(scene, world, terrain, mapPoint, storeyId)
+      : storeyId === undefined ? undefined : ifcStoreySpawn(scene, world, terrain, storeyId);
     ({ nav, query } = navigation(positions, indices, dim));
     const start = authoredSpawn && safeFloor(world, authoredSpawn, terrain);
     const manual = preferredSpawn && safeFloor(world, preferredSpawn, terrain);

@@ -1584,7 +1584,8 @@ kbd {
 }
 .inspection-piece,
 .ifc-browser,
-.inspection-measure-panel {
+.inspection-measure-panel,
+.inspection-sidebar > .minimap-widget {
   flex: 1 1 50%;
   min-height: 0;
   overflow: auto;
@@ -1593,6 +1594,88 @@ kbd {
   padding: 15px 16px 18px;
 }
 .ifc-browser + .inspection-piece { border-top: 1px solid #b9d5c84d; }
+.inspection-sidebar .minimap-widget + * { border-top: 1px solid #b9d5c84d; }
+.minimap-widget {
+  --plan-line: #8cbbb45e;
+  display: grid;
+  align-content: start;
+  gap: 9px;
+  min-width: 0;
+}
+.minimap-game {
+  position: absolute;
+  left: 3%;
+  top: calc(4% + 56px);
+  width: min(232px, 44vw);
+  padding: 10px 11px;
+  border: 1px solid var(--plan-line);
+  border-radius: 7px;
+  background: #10282cef;
+  pointer-events: none;
+}
+.minimap-heading { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.minimap-heading h3 {
+  margin: 0;
+  font: 700 20px / 1.05 'Barlow Condensed', sans-serif;
+  overflow-wrap: anywhere;
+}
+.minimap-heading .micro { color: #9bd9ce; }
+.minimap-level { display: flex; align-items: center; gap: 6px; justify-content: space-between; font-size: 13px; color: var(--muted); }
+.minimap-level select {
+  min-width: 0;
+  max-width: 58%;
+  min-height: 30px;
+  color: var(--ivory);
+  border-radius: 4px;
+  background: #183639;
+  border: 1px solid var(--plan-line);
+  font: inherit;
+}
+.minimap-plan {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 288 / 184;
+  overflow: hidden;
+  outline: 1px solid var(--plan-line);
+  border-radius: 5px;
+  background-color: #101e23;
+  background-image: linear-gradient(#bad2cc13 1px, transparent 1px), linear-gradient(90deg, #bad2cc13 1px, transparent 1px);
+  background-size: 15px 15px;
+}
+.minimap-plan > :is(canvas, svg, button) { position: absolute; inset: 0; width: 100%; height: 100%; }
+.minimap-axis { fill: #b8d7d3; }
+.minimap-axis text { font: 9px Barlow, sans-serif; }
+.minimap-track circle { fill: #10282c; stroke: #70f2c9; stroke-width: 1.2; }
+.minimap-track path { fill: #8befd5; }
+.minimap-track.drone circle { stroke: #9ec5fe; }
+.minimap-track.drone path { fill: #9ec5fe; }
+.minimap-track.other-floor { opacity: 0.45; }
+.minimap-target { fill: #12262c; stroke: #ffd188; stroke-width: 1.5; }
+.minimap-pick { padding: 0; cursor: crosshair; touch-action: manipulation; }
+.minimap-pick:focus-visible { outline-offset: -3px; }
+.minimap-reading {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 3px 9px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.minimap-reading b { color: var(--ivory); font-variant-numeric: tabular-nums; }
+.minimap-actions { display: grid; gap: 5px; }
+.minimap-actions button {
+  min-height: 32px;
+  padding: 3px 6px;
+  border: 1px solid var(--plan-line);
+  border-radius: 4px;
+  background: #183639;
+  font-size: 13px;
+}
+.minimap-actions button:not(:disabled):hover { background: #294e51; }
+.minimap-actions button svg { width: 14px; }
+.minimap-guide { color: var(--muted); font-size: 12px; }
 .inspection-measure-panel + :is(.ifc-browser, .inspection-piece) { border-top: 1px solid #b9d5c84d; }
 .measure-heading, .measure-result-heading, .measure-units {
   display: flex;
@@ -1730,6 +1813,9 @@ kbd {
 }
 .piece-properties summary { cursor: pointer; color: #ffe0a4; }
 @media (max-width: 720px) {
+  .minimap-game { padding: 6px 7px; gap: 5px; width: min(185px, 46vw); }
+  .minimap-game.minimap-in-flight { top: calc(4% + 106px); }
+  .inspection-sidebar .minimap-plan { max-width: 270px; }
   .app.inspecting.has-piece {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto auto;

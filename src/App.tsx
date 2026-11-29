@@ -13,6 +13,7 @@ import {
   Keyboard,
   Layers3,
   LoaderCircle,
+  Map as MapIcon,
   MapPin,
   Maximize2,
   Mouse,
@@ -37,6 +38,7 @@ import { damageLimit } from './game/attempts';
 import { formatTime } from './game/records';
 import { ImportDialog } from './ImportDialog';
 import { InspectionPanel } from './InspectionPanel';
+import { Minimap } from './Minimap';
 import { initialView, type View } from './game/types';
 import './style.css';
 
@@ -192,7 +194,7 @@ function App() {
     won = v.phase === 'won',
     isOverlay = v.phase === 'paused' || won || lost;
   const bestTime = v.record?.at(-1);
-  const inspectionSidebar = v.phase === 'inspecting' && (v.inspectionPiece || v.inspectionIfcOpen ||
+  const inspectionSidebar = v.phase === 'inspecting' && (v.minimap.open || v.inspectionPiece || v.inspectionIfcOpen ||
     v.inspectionMeasure.active || v.inspectionMeasure.results.length > 0);
   let airHint = '';
   if (isPlay && v.airAlert === 'warning') {
@@ -456,6 +458,11 @@ function App() {
                     <ScanLine aria-hidden="true" /> Inspecionar
                   </button>
                 )}
+                <button type="button" aria-label="Minimapa" title="Minimapa (M)"
+                  aria-expanded={v.minimap.open} aria-controls={v.minimap.open ? 'explora-minimap' : undefined}
+                  onClick={() => game.current?.toggleMinimap()}>
+                  <MapIcon size={17} aria-hidden="true" />
+                </button>
                 <button aria-label="Pausar" onClick={() => game.current?.pause()}>
                   <Pause size={17} />
                 </button>
@@ -463,6 +470,7 @@ function App() {
               {v.mode === 'game' && <ChallengeClock time={v.time} splits={v.splits} record={v.record} total={v.total} />}
             </div>
           </div>
+          {v.minimap.open && game.current && <Minimap game={game.current} view={v.minimap} inspect={false} disabled={false} />}
           {!v.flying && !v.ledge && (
             <div className="hud-tool">
               <span className="micro">
