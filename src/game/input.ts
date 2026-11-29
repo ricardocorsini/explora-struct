@@ -4,6 +4,7 @@ interface Hooks {
   phase: () => Phase;
   pause: () => void;
   back: () => void;
+  inspect: () => boolean;
   confirm: (x: number, y: number) => void;
   connected: (value: boolean) => void;
   lock: (value: boolean) => void;
@@ -86,6 +87,10 @@ export class Input {
         if (e.code === 'Escape' && !e.repeat) {
           e.preventDefault();
           hooks.back();
+          return;
+        }
+        if (phase === 'playing' && e.code === 'KeyI') {
+          if (!e.repeat && hooks.inspect()) e.preventDefault();
           return;
         }
         if (phase !== 'playing') {

@@ -86,11 +86,13 @@ function island(seed: number, rad: number, height: number) {
 export class Scenery {
   readonly scene = new T.Scene();
   readonly sun = new T.DirectionalLight(0xffe4bb, 2.85);
+  private readonly landscapeFog = new T.FogExp2(0xb4cbc2, 0.006);
+  private readonly inspectionBackground = new T.Color(0x263a40);
   private readonly sky: T.Mesh<T.SphereGeometry, T.ShaderMaterial>;
   private readonly sea: T.Mesh<T.PlaneGeometry, T.ShaderMaterial>;
   private readonly horizon = new T.Group();
   constructor() {
-    this.scene.fog = new T.FogExp2(0xb4cbc2, 0.006);
+    this.scene.fog = this.landscapeFog;
     this.sky = new T.Mesh(
       new T.SphereGeometry(1, 40, 20),
       new T.ShaderMaterial({
@@ -150,6 +152,11 @@ export class Scenery {
     this.sun.shadow.camera.updateProjectionMatrix();
     this.sun.target.position.copy(ctr);
     this.sun.position.copy(ctr).add(new T.Vector3(-1.13, 1.95, 1.3).multiplyScalar(shadow));
+  }
+  setInspection(active: boolean) {
+    this.sky.visible = this.sea.visible = this.horizon.visible = !active;
+    this.scene.fog = active ? null : this.landscapeFog;
+    this.scene.background = active ? this.inspectionBackground : null;
   }
   animate(t: number, cam: T.PerspectiveCamera) {
     this.sky.position.copy(cam.position);

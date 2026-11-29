@@ -21,6 +21,7 @@ import {
   Power,
   Radio,
   RotateCcw,
+  ScanLine,
   Timer,
   TriangleAlert,
   Trophy,
@@ -35,6 +36,7 @@ import { Game } from './game/game';
 import { damageLimit } from './game/attempts';
 import { formatTime } from './game/records';
 import { ImportDialog } from './ImportDialog';
+import { InspectionPanel } from './InspectionPanel';
 import { initialView, type View } from './game/types';
 import './style.css';
 
@@ -374,6 +376,7 @@ function App() {
       {v.phase === 'pilots' && game.current && (
         <PilotSelector game={game.current} selected={v.previewPilot} />
       )}
+      {v.phase === 'inspecting' && game.current && <InspectionPanel game={game.current} view={v} />}
       {isPlay && (
         <>
           <div className="hud-top">
@@ -435,6 +438,16 @@ function App() {
                       </b>
                     </span>
                   </>
+                )}
+                {v.mode === 'tour' && (
+                  <button
+                    className="hud-inspect"
+                    aria-label="Inspecionar"
+                    title="Inspecionar (I)"
+                    onClick={() => game.current?.startInspection()}
+                  >
+                    <ScanLine aria-hidden="true" /> Inspecionar
+                  </button>
                 )}
                 <button aria-label="Pausar" onClick={() => game.current?.pause()}>
                   <Pause size={17} />
@@ -587,6 +600,11 @@ function App() {
                   Continuar
                   <ArrowRight className="right-icon" />
                 </button>
+                {v.mode === 'tour' && (
+                  <button data-pad className="list-button" onClick={() => game.current?.startInspection()}>
+                    <ScanLine /> Inspecionar <ChevronRight />
+                  </button>
+                )}
                 <button data-pad className="list-button" onClick={() => game.current?.respawn()}>
                   <MapPin />
                   Voltar ao ponto de retorno

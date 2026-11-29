@@ -45,6 +45,12 @@ No menu, abra **Personagem** para ver o **Piloto de exploração** e a **Inspeto
 - **Retorno**. Ativar um relé estando sobre um piso livre atualiza seu ponto de retorno. Se cair da estrutura, você volta a esse ponto e mantém os relés ativados.
 - **Passeio**. Percorra a mesma estrutura com a movimentação completa, sem sentinelas ou objetivos. Use o alfinete ao lado de **Cenário atual** para escolher outra laje como ponto de partida.
 
+### Inspecionar um modelo
+
+Em **Passeio**, inicie a exploração e aperte **I** ou abra **Inspecionar** no HUD ou no menu de pausa. A inspeção reutiliza o cenário carregado e congela a movimentação do personagem e do drone. Em **Perspectiva**, arraste com o botão esquerdo para orbitar e com o direito para mover o enquadramento. Use a roda para aproximar ou afastar. Em **Planta**, nas elevações e na **Isométrica**, o arraste move a vista sem alterar a projeção ortográfica. **Enquadrar modelo** recentra a vista atual.
+
+Para experimentar a inspeção em arquivos diferentes, importe `public/modelos/pavilhao-de-concreto.ifc` e `public/modelos/estacao-mare.glb` (gerado por `npm run modelo`). Alterne entre perspectiva e vistas técnicas. Saia com **Esc** ou **Voltar ao personagem/drone** para retomar do mesmo ponto, sem recarregar o cenário.
+
 ### Recorde do Desafio
 
 O cronômetro conta do início da partida até a ativação do último relé, com a pausa e o carregamento fora da contagem. A cada ativação, o painel mostra quanto tempo você ganhou ou perdeu diante da mesma etapa da sua melhor tentativa. A comparação segue a ordem das ativações, então você pode testar caminhos diferentes. A tela de vitória reúne os tempos acumulados de todos os relés.

@@ -2,8 +2,9 @@ import type { PilotId } from './pilots';
 import type { Attempt } from './attempts';
 import type { RecordResult } from './records';
 import type { ImportInfo } from '../import/units';
+import type { InspectionPreset } from './inspection-camera';
 export type Phase =
-  'pilots' | 'import' | 'loading' | 'menu' | 'playing' | 'paused' | 'won' | 'lost' | 'placing' | 'fatal';
+  'pilots' | 'import' | 'loading' | 'menu' | 'playing' | 'paused' | 'inspecting' | 'won' | 'lost' | 'placing' | 'fatal';
 export type Mode = 'game' | 'tour';
 export type CutSize = 'drone' | 'pilot';
 export type Tool = 'pulse' | 'cutter';
@@ -16,6 +17,8 @@ export interface View {
   phase: Phase;
   importInfo: ImportInfo | null;
   mode: Mode;
+  inspectionPreset: InspectionPreset;
+  inspectionHasSelection: boolean;
   model: string;
   original: boolean;
   complete: number;
@@ -53,6 +56,8 @@ export const initialView: View = {
   largeCut: false,
   importInfo: null,
   mode: 'game',
+  inspectionPreset: 'perspective',
+  inspectionHasSelection: false,
   model: 'Estação Maré',
   original: true,
   complete: 0,
