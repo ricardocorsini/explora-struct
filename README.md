@@ -47,7 +47,7 @@ No menu, abra **Personagem** para ver o **Piloto de exploração** e a **Inspeto
 
 ### Inspecionar um modelo
 
-Em **Passeio**, inicie a exploração e aperte **I** ou abra **Inspecionar** no HUD ou no menu de pausa. A inspeção reutiliza o cenário carregado e congela a movimentação do personagem e do drone. Em **Perspectiva**, arraste com o botão esquerdo para orbitar e com o direito para mover o enquadramento. Use a roda para aproximar ou afastar. Em **Planta**, nas elevações e na **Isométrica**, o arraste move a vista sem alterar a projeção ortográfica. **Enquadrar modelo** recentra a vista atual.
+Ao importar, escolha **Abrir para inspeção**. Também dá para inspecionar o cenário atual pelo ícone junto ao nome do modelo no menu. Se já estiver no **Passeio**, aperte **I** ou escolha **Inspecionar** no HUD ou na pausa para congelar a movimentação do personagem ou do drone. Em **Perspectiva**, arraste com o botão esquerdo para orbitar e com o direito para mover o enquadramento. Use a roda para aproximar ou afastar. Em **Planta**, nas elevações e na **Isométrica**, o arraste move a vista sem alterar a projeção ortográfica. **Enquadrar modelo** recentra a vista atual.
 
 Clique ou toque em uma peça para destacá-la e abrir a ficha. No IFC, a ficha mostra nome, classe, tipo, pavimento, GlobalId e os conjuntos de propriedades e quantidades associados no arquivo. No GLB, mostra a malha atingida e seu nome, se houver. Use **Enquadrar peça** para aproximá-la. **Esc**, o botão de limpar ou um clique no vazio tiram a seleção sem alterar o modelo.
 
@@ -124,7 +124,8 @@ Experimente subir ao lado da galeria e pousar sobre a laje. Se o drone cair para
 1. No menu inicial ou na pausa, clique em **Abrir modelo** e escolha um arquivo `.glb` ou `.ifc`. Também é possível arrastá-lo para o menu.
 2. Confira a **unidade de comprimento**. O GLB começa em metros. Se os números da sua exportação representam centímetros ou milímetros, selecione **cm** ou **mm**. Para IFC, **Usar unidade do IFC** lê a unidade de comprimento declarada no projeto. Também é possível substituí-la. Se a declaração estiver ausente ou não for reconhecida, escolha a unidade manualmente.
 3. A largura, a profundidade e a altura mostram as dimensões totais do modelo no jogo, em metros. Uma laje com **12 000 mm** de largura deve aparecer com **12,00 m**. A conversão vale para a estrutura inteira, inclusive posições de peças, colisões e caminhos. O tamanho e a velocidade do personagem permanecem em escala humana.
-4. Clique em **Importar e jogar** para iniciar no modelo escolhido no modo atual. **Abrir no menu** permite alternar entre Passeio e Desafio e escolher a laje de partida pelo alfinete. Se a escala impedir encontrar um piso válido, ajuste a unidade na mesma janela. Cancelar uma importação aberta durante a pausa permite retomar a partida anterior.
+4. **Abrir para inspeção** mostra a geometria na unidade confirmada, mesmo sem piso caminhável. **Passeio a pé** e **Desafio** preparam a física e as rotas apenas quando acionados e reaproveitam o modelo já aberto. Se faltar espaço para caminhar, a câmera continua disponível. Use **Ajustar unidade** para reaproveitar o arquivo ou **Abrir outro modelo** para trocá-lo.
+5. **Importar e jogar** tenta iniciar no modo atual. **Abrir no menu** permite escolher o modo e marcar uma laje pelo alfinete. O espaço no ponto marcado é conferido ao iniciar a partida. Cancelar uma importação aberta durante a pausa permite retomar a partida anterior.
 
 No Desafio, o jogo distribui até três relés e cria patrulhas nas superfícies alcançáveis a partir da área inicial. Um piso pequeno pode oferecer apenas passeio. O ícone de retorno junto ao nome do modelo restaura a Estação Maré.
 
@@ -148,6 +149,8 @@ npm run dev
 ```
 
 Acesse o endereço que o Vite imprimir. `npm test` verifica os comandos, a troca de piloto, o voo e as colisões do drone. `npm run check` verifica o TypeScript. `npm run build` atualiza `dist`. O desenvolvimento e o build geram a Estação Maré automaticamente. Para exportar o GLB separadamente, rode `npm run modelo`.
+
+Para verificar a transição entre inspeção e jogo no navegador, rode `npx playwright install chromium`, `npm run build` e `npm run test:navigation`. O teste usa o pacote compilado, registra o tempo até o primeiro quadro após confirmar a unidade e verifica que a física começa só quando é solicitada. A variável `EXPLORA_CHROMIUM` permite usar um executável Chromium já instalado.
 
 O menu e o HUD usam React e TypeScript. O leitor web-ifc roda em um Web Worker e entrega a geometria local ao jogo. Three.js renderiza a obra, o personagem e os efeitos. Rapier controla a cápsula do jogador e os impactos. Recast/Detour calcula as rotas das sentinelas. A física avança em passos fixos de 1/60 s. O avatar, as sentinelas, o cenário e os sons foram gerados para este jogo.
 

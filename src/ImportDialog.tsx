@@ -7,9 +7,11 @@ import {
   LoaderCircle,
   Play,
   Ruler,
+  ScanLine,
   X,
 } from 'lucide-react';
 import { MAX_DIAGONAL, metresPerUnit, type ImportInfo, type UnitChoice } from './import/units';
+import type { ImportAction } from './game/types';
 const manualUnits = [
   ['m', 'Metros'],
   ['cm', 'Centímetros'],
@@ -21,14 +23,15 @@ const metres = new Intl.NumberFormat('pt-BR', {
 });
 interface Props {
   info: ImportInfo;
+  adjusting: boolean;
   busy: string;
   error: string;
   onCancel: () => void;
   onPick: () => void;
   onUnit: (unit: UnitChoice) => void;
-  onUse: (play: boolean) => void;
+  onUse: (action: ImportAction) => void;
 }
-export function ImportDialog({ info, busy, error, onCancel, onPick, onUnit, onUse }: Props) {
+export function ImportDialog({ info, adjusting, busy, error, onCancel, onPick, onUnit, onUse }: Props) {
   const factor = metresPerUnit(info.choice, info.declared);
   const size = info.dimensions && factor !== null ? info.dimensions.map((n) => n * factor) : null;
   const tooLarge = size && Math.hypot(...size) > MAX_DIAGONAL;
@@ -46,14 +49,14 @@ export function ImportDialog({ info, busy, error, onCancel, onPick, onUnit, onUs
           data-back
           className="close"
           onClick={onCancel}
-          aria-label="Cancelar importação"
+          aria-label={adjusting ? 'Cancelar ajuste de unidade' : 'Cancelar importação'}
         >
           <X />
         </button>
         <div className="dialog-accent">
           <Ruler />
         </div>
-        <h2 id="import-heading">Importar modelo</h2>
+        <h2 id="import-heading">{adjusting ? 'Ajustar unidade' : 'Importar modelo'}</h2>
         <div className="import-file">
           <Box />
           <div>
@@ -108,7 +111,7 @@ export function ImportDialog({ info, busy, error, onCancel, onPick, onUnit, onUs
                 </button>
               ))}
             </div>
-            <div className="dimensions" aria-live="polite" aria-label="Dimensões no jogo">
+            <div className="dimensions" aria-live="polite" aria-label="Dimensões em metros">
               {['Largura', 'Profundidade', 'Altura'].map((label, i) => (
                 <div key={label}>
                   <small>{label}</small>
@@ -137,21 +140,22 @@ export function ImportDialog({ info, busy, error, onCancel, onPick, onUnit, onUs
                 data-default={enabled ? true : undefined}
                 className="primary"
                 disabled={!enabled}
-                onClick={() => onUse(true)}
+                onClick={() => onUse('inspect')}
               >
-                <Play fill="currentColor" />
-                Importar e jogar
+                <ScanLine />
+                {adjusting ? 'Aplicar unidade' : 'Abrir para inspeção'}
                 <ArrowRight className="right-icon" />
               </button>
-              <button
-                data-pad
-                className="secondary"
-                disabled={!enabled}
-                onClick={() => onUse(false)}
-              >
-                <FileUp />
-                Abrir no menu
-              </button>
+              {!adjusting && (
+                <div className="import-alternatives">
+                  <button data-pad className="secondary" disabled={!enabled} onClick={() => onUse('play')}>
+                    <Play /> Importar e jogar
+                  </button>
+                  <button data-pad className="secondary" disabled={!enabled} onClick={() => onUse('menu')}>
+                    <FileUp /> Abrir no menu
+                  </button>
+                </div>
+              )}
             </>
           ) : (
             !busy && (

@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { after, before, test } from 'node:test';
+import { chromium } from 'playwright';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const pavilion = fileURLToPath(new URL('../../public/modelos/pavilhao-de-concreto.ifc', import.meta.url));
+const prefix = 'explorastruct:';
+let server, browser, address;
+
+before(async () => {
+  server = spawn(process.execPath, ['scripts/serve.mjs'], {
+    cwd: root, env: { ...process.env, VAO_PORT: '0' }, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  address = await new Promise((resolve, reject) => {
+    let log = '';
+    const timeout = setTimeout(() => reject(Error('O servidor não iniciou. Rode npm run build. ' + log)), 10000);
+    server.stdout.on('data', (data) => {
+      log += data;
+      const url = log.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];
+      if (url) { clearTimeout(timeout); resolve(url); }
+    });
+    server.stderr.on('data', (data) => { log += data; });
+    server.once('error', (err) => { clearTimeout(timeout); reject(err); });
+    server.once('exit', () => { clearTimeout(timeout); reject(Error(log)); });
+  });
+  browser = await chromium.launch({
+    executablePath: process.env.EXPLORA_CHROMIUM || undefined,
+    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'],
+  });
+});
+after(async () => {
+  try {
+    await browser?.close();
+  } finally {
+    server?.kill();
+  }
+});
+
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const physicsRequest = (path) => /\/assets\/(?:physics|navigation|recast-navigation\.wasm-compat|play-runtime)-/.test(path);
+const entries = (page, key) => page.evaluate((name) =>
+  performance.getEntriesByName(name).map(({ startTime, duration, detail }) => ({ startTime, duration, detail })),
+prefix + key);
+async function openPage(t) {
+  const page = await browser.newPage({ viewport: { width: 1120, height: 720 } });
+  t.after(() => page.close());
+  page.setDefaultTimeout(25000);
+  const requests = [], errors = [];
+  page.on('request', (request) => { requests.push(new URL(request.url()).pathname); });
+  page.on('pageerror', (err) => { errors.push(err.message); });
+  await page.goto(address);
+  await button(page, 'Jogar').waitFor();
+  return { page, requests, errors };
+}
+async function importFile(page, file) {
+  await page.locator('input[type=file]').setInputFiles(file);
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(
+    (b) => b.textContent.trim() === 'Abrir para inspeção' && !b.disabled,
+  ));
+}
+async function firstInspection(page) {
+  await button(page, 'Abrir para inspeção').click();
+  await page.locator('main.inspecting canvas').waitFor();
+  await page.waitForFunction(() => performance.getEntriesByName('explorastruct:inspection-first-frame').length > 0);
+  const timer = (await entries(page, 'time-to-inspection')).at(-1);
+  assert.ok(timer.duration > 0);
+  return timer;
+}
+async function checkCold(page, requests) {
+  assert.equal((await entries(page, 'physics-preparation-start')).length, 0);
+  assert.deepEqual(requests.filter(physicsRequest), []);
+}
+function wallWithoutFloor() {
+  const positions = Buffer.alloc(4 * 3 * 4), indices = Buffer.alloc(6 * 2);
+  [-2, 0, 0, 2, 0, 0, 2, 4, 0, -2, 4, 0].forEach((v, i) => positions.writeFloatLE(v, i * 4));
+  [0, 1, 2, 0, 2, 3].forEach((v, i) => indices.writeUInt16LE(v, i * 2));
+  const binary = Buffer.concat([positions, indices]);
+  const doc = {
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, name: 'Parede sem piso' }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    materials: [{ doubleSided: true }], buffers: [{ byteLength: binary.length }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: positions.length, target: 34962 },
+      { buffer: 0, byteOffset: positions.length, byteLength: indices.length, target: 34963 },
+    ],
+    accessors: [
+      { bufferView: 0, count: 4, componentType: 5126, type: 'VEC3', min: [-2, 0, 0], max: [2, 4, 0] },
+      { bufferView: 1, count: 6, componentType: 5123, type: 'SCALAR' },
+    ],
+  };
+  const json = Buffer.from(JSON.stringify(doc)), padding = Buffer.alloc((4 - json.length % 4) % 4, 32);
+  const header = Buffer.alloc(20), chunk = Buffer.alloc(8);
+  [0x46546c67, 2, 28 + json.length + padding.length + binary.length,
+    json.length + padding.length, 0x4e4f534a].forEach((value, i) => header.writeUInt32LE(value, i * 4));
+  chunk.writeUInt32LE(binary.length, 0);
+  chunk.writeUInt32LE(0x004e4942, 4);
+  return { name: 'parede-sem-piso.glb', mimeType: 'model/gltf-binary', buffer: Buffer.concat([header, json, padding, chunk, binary]) };
+}
+
+test('o IFC do pavilhão aparece antes da física e entra no Passeio com escala e piso válidos', async (t) => {
+  const { page, requests, errors } = await openPage(t);
+  await importFile(page, pavilion);
+  await page.getByText('12,00 m', { exact: true }).waitFor();
+  await page.getByText('8,00 m', { exact: true }).waitFor();
+  const scene = await firstInspection(page);
+  await checkCold(page, requests);
+  const startIntent = await page.evaluate(() => performance.now());
+  await button(page, 'Passeio a pé').click();
+  await page.locator('main.playing .hud-top').waitFor();
+  const kickoff = (await entries(page, 'physics-preparation-start')).at(-1);
+  const ready = (await entries(page, 'physics-ready')).at(-1);
+  const importStart = (await entries(page, 'model-import-start')).at(-1);
+  assert.ok(kickoff.startTime >= startIntent && kickoff.startTime > scene.startTime + scene.duration);
+  assert.deepEqual(kickoff.detail, { mode: 'tour', metres: 0.001 });
+  assert.equal(ready.detail.metres, 0.001);
+  assert.equal(ready.detail.spawn.length, 3);
+  const [x, y, z] = ready.detail.spawn;
+  assert.ok(Math.abs(x) < 6 && y >= 0 && y < 0.5 && Math.abs(z) < 4, 'início no piso do térreo');
+  assert.equal((await entries(page, 'model-import-start')).length, 1);
+  assert.equal(requests.filter((path) => /\/assets\/ifc\.worker-/.test(path)).length, 1);
+  assert.ok(requests.some((path) => /\/assets\/physics-/.test(path)));
+  assert.ok(requests.some((path) => /\/assets\/navigation-/.test(path)));
+  await page.keyboard.press('i');
+  await button(page, 'Voltar ao personagem').waitFor();
+  assert.deepEqual(errors, []);
+  t.diagnostic(`IFC · seleção do arquivo até o quadro ${(scene.startTime + scene.duration - importStart.startTime).toFixed(1)} ms · confirmação até o quadro ${scene.duration.toFixed(1)} ms · física ${(ready.startTime - kickoff.startTime).toFixed(1)} ms, iniciada depois do clique em Passeio a pé · início [${[x, y, z].map(v => v.toFixed(3)).join(', ')}] m`);
+});
+
+test('um GLB sem piso continua renderizado e orbitável após a tentativa de caminhar', async (t) => {
+  const { page, requests, errors } = await openPage(t);
+  await importFile(page, wallWithoutFloor());
+  const scene = await firstInspection(page);
+  await checkCold(page, requests);
+  await button(page, 'Passeio a pé').click();
+  await page.getByRole('alert').getByText(/Nenhum piso tem espaço livre/).waitFor();
+  await button(page, 'Abrir outro modelo').waitFor();
+  const canvas = page.locator('main.inspecting canvas');
+  const before = await canvas.screenshot();
+  const { x, y, width, height } = await canvas.boundingBox();
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 + 115, y + height / 2 + 30, { steps: 5 });
+  await page.mouse.up();
+  assert.ok(!before.equals(await canvas.screenshot()), 'arrastar deve mudar a vista depois da falha');
+  await button(page, 'Ajustar unidade').click();
+  await button(page, 'Centímetros (cm)').click();
+  await page.getByText('0,04 m', { exact: true }).first().waitFor();
+  await button(page, 'Aplicar unidade').click();
+  await canvas.waitFor();
+  assert.equal((await entries(page, 'model-import-start')).length, 1);
+  assert.equal((await entries(page, 'physics-ready')).length, 0);
+  const kickoff = (await entries(page, 'physics-preparation-start')).at(-1);
+  assert.ok(kickoff.startTime > scene.startTime + scene.duration);
+  assert.deepEqual(errors, []);
+  t.diagnostic(`GLB sem piso · confirmação até o quadro ${scene.duration.toFixed(1)} ms · física só na tentativa de Passeio a pé`);
+});
+
+test('a Estação Maré mantém a prévia, escolha de personagem e Desafio com física sob demanda', async (t) => {
+  const { page, requests, errors } = await openPage(t);
+  await page.getByRole('button', { name: /Escolher personagem/ }).click();
+  await page.locator('main.pilots').waitFor();
+  await page.keyboard.press('Escape');
+  await button(page, 'Escolher ponto de partida').click();
+  await page.getByRole('heading', { name: 'Escolha uma laje' }).waitFor();
+  await checkCold(page, requests);
+  await page.keyboard.press('Escape');
+  await button(page, 'Desafio').click();
+  await button(page, 'Jogar').click();
+  await page.getByLabel('Tempo do Desafio').waitFor();
+  const kickoff = (await entries(page, 'physics-preparation-start')).at(-1);
+  assert.deepEqual(kickoff.detail, { mode: 'game', metres: 1 });
+  assert.deepEqual(errors, []);
+});

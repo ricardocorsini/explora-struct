@@ -79,6 +79,16 @@ export class InspectionVisibility {
     this.resetRendering();
   }
 
+  withUnfilteredModel<T>(work: () => T): T {
+    if (this.state === 'all') return work();
+    this.resetRendering();
+    try {
+      return work();
+    } finally {
+      this.apply();
+    }
+  }
+
   pickProxies() {
     return this.proxies.keys();
   }

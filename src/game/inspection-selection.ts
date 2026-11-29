@@ -77,6 +77,7 @@ export class InspectionSelection {
   }
 
   restoreVisibility() { this.filters.restore(); }
+  withUnfilteredModel<T>(work: () => T): T { return this.filters.withUnfilteredModel(work); }
 
   pick(x: number, y: number, camera: T.PerspectiveCamera | T.OrthographicCamera): InspectionPiece | null {
     const meshes = [...this.filters.pickProxies()];

@@ -7,9 +7,8 @@ import R from '@dimforge/rapier3d-compat';
 import { getRandomSeed, init, NavMesh, NavMeshQuery, Raw, setRandomSeed } from 'recast-navigation';
 import { generateSoloNavMesh } from 'recast-navigation/generators';
 import { releaseObject, sign } from './art';
-import { concreteTexture } from './scenery';
-import { MAX_TRIANGLES, MAX_DIAGONAL } from '../import/units';
-import type { PreparedModel } from '../import/model';
+import { MAX_TRIANGLES } from '../import/units';
+import type { ModelScene } from './model-scene';
 
 export const RADIUS = 0.3,
   HALF = 0.53,
@@ -28,7 +27,7 @@ export interface Layout {
 export interface Level {
   model: T.Group;
   inspectionRoot: T.Group;
-  ifcFaceOwners?: PreparedModel['ifcFaceOwners'];
+  ifcFaceOwners?: ModelScene['asset']['ifcFaceOwners'];
   box: T.Box3;
   world: R.World;
   terrain: R.Collider;
@@ -38,6 +37,7 @@ export interface Level {
   title: string;
   original: boolean;
   authored: boolean;
+  spawnAccepted: boolean;
   measureDamage: () => StructuralDamage;
   cuttable: T.Mesh[];
   readonly hasCuts: boolean;
@@ -46,7 +46,10 @@ export interface Level {
 }
 let initialized: Promise<unknown> | undefined;
 export function initEngines() {
-  return (initialized ??= Promise.all([R.init(), init()]));
+  return (initialized ??= Promise.all([R.init(), init()]).catch((err) => {
+    initialized = undefined;
+    throw err;
+  }));
 }
 function collidable(obj: T.Object3D) {
   return obj instanceof T.Mesh && obj.visible && !obj.userData.decorativo;
@@ -280,50 +283,30 @@ function navigation(positions: Float32Array, indices: Uint32Array, dim: T.Vector
   return mesh.success ? { nav: mesh.navMesh, query: new NavMeshQuery(mesh.navMesh) } : {};
 }
 
-/** Em caso de erro, o modelo preparado continua disponível para corrigir a unidade. */
+/** Monta só a partida. O chamador continua dono do modelo visual em caso de erro. */
 export function buildLevel(
-  asset: PreparedModel,
-  metres: number,
-  renderer: T.WebGLRenderer,
-  previousLayout?: Layout,
+  scene: ModelScene,
+  { previousLayout, preferredSpawn }: { previousLayout?: Layout; preferredSpawn?: T.Vector3 } = {},
 ): Level {
-  const dim = asset.bounds.getSize(new T.Vector3()).multiplyScalar(metres);
-  if (
-    !Number.isFinite(metres) ||
-    metres <= 0 ||
-    !Number.isFinite(dim.length()) ||
-    dim.length() > MAX_DIAGONAL
-  )
-    throw Error(
-      'O cenário ultrapassa 2,5 km de diagonal nessa escala. Confira a unidade ou importe um trecho menor.',
-    );
-  const model = new T.Group(),
-    placement = new T.Group();
-  placement.scale.setScalar(metres);
-  if (!asset.original) {
-    const center = asset.bounds.getCenter(new T.Vector3());
-    placement.position.set(-center.x * metres, -asset.bounds.min.y * metres, -center.z * metres);
-  }
-  model.add(placement);
-  placement.add(asset.content);
-  model.updateMatrixWorld(true);
-  const box = asset.bounds.clone().applyMatrix4(placement.matrixWorld);
+  const { asset, root: model, placement, box } = scene;
+  const dim = box.getSize(new T.Vector3());
+  const signsGroup = new T.Group();
   let world: R.World | undefined, nav: NavMesh | undefined, query: NavMeshQuery | undefined;
   const dispose = () => {
     query?.destroy();
     nav?.destroy();
     world?.free();
-    releaseObject(model);
+    signsGroup.removeFromParent();
+    releaseObject(signsGroup);
   };
   try {
-    let tex: T.Texture | undefined,
-      authoredSpawn: T.Vector3 | undefined,
+    let authoredSpawn: T.Vector3 | undefined,
       authoredYaw = 0;
     const relays: T.Vector3[] = [],
       patrols = new Map<number, { order: number; p: T.Vector3 }[]>();
     const airEnds: T.Vector3[] = [];
     const signs: { pos: T.Vector3; text: string; size: number }[] = [];
-    model.traverse((obj) => {
+    placement.traverse((obj) => {
       const d = obj.userData,
         p = obj.getWorldPosition(new T.Vector3());
       if (d.vaoLivre === 'spawn') {
@@ -342,18 +325,6 @@ export function buildLevel(
           text: d.text.slice(0, 40),
           size: T.MathUtils.clamp(Number(d.scale) || 1, 0.15, 5),
         });
-      if (obj instanceof T.Mesh) {
-        obj.castShadow = true;
-        obj.receiveShadow = true;
-        if (asset.original)
-          for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
-            if (['calcario', 'concreto', 'sombra'].includes(mat.name)) {
-              tex ??= concreteTexture(renderer);
-              mat.map = tex;
-              mat.needsUpdate = true;
-            }
-          }
-      }
     });
     const cuttable: T.Mesh[] = [];
     placement.traverseVisible(node => {
@@ -364,7 +335,7 @@ export function buildLevel(
         break;
       }
     });
-    const { positions, indices } = geometryData(model);
+    const { positions, indices } = geometryData(placement);
     world = new R.World({ x: 0, y: -24, z: 0 });
     world.timestep = FIXED;
     const terrain = world.createCollider(
@@ -373,7 +344,8 @@ export function buildLevel(
     world.step();
     ({ nav, query } = navigation(positions, indices, dim));
     const start = authoredSpawn && safeFloor(world, authoredSpawn, terrain);
-    const spawn = start || autoSpawn(world, terrain, positions, indices, box, query);
+    const manual = preferredSpawn && safeFloor(world, preferredSpawn, terrain);
+    const spawn = previousLayout?.spawn ?? (manual || start || autoSpawn(world, terrain, positions, indices, box, query));
     const authored = !!start && relays.length > 0;
     const layout: Layout = previousLayout ??
       (authored
@@ -390,9 +362,9 @@ export function buildLevel(
     for (const s of signs) {
       const panel = sign(s.text, s.size);
       panel.position.copy(model.worldToLocal(s.pos));
-      model.add(panel);
+      signsGroup.add(panel);
     }
-    let hasCuts = false;
+    if (signs.length) model.add(signsGroup);
     function cut(target: CutTarget, size: CutSize) {
       if (!cuttable.includes(target.mesh)) return false;
       const next = makeCut(target, size);
@@ -422,7 +394,7 @@ export function buildLevel(
       let shared = false;
       model.traverse(node => { if (node instanceof T.Mesh && node.geometry === prior) shared = true; });
       if (!shared) prior.dispose();
-      hasCuts = true;
+      scene.hasGameplayCuts = true;
       return true;
     }
     return {
@@ -433,18 +405,18 @@ export function buildLevel(
       get nav() { return nav; },
       get query() { return query; },
       cuttable, cut,
-      get hasCuts() { return hasCuts; },
+      get hasCuts() { return scene.hasGameplayCuts; },
       terrain,
       box,
       layout,
       authored,
       measureDamage: watchStructure(placement, () => geometryData(placement, true)),
-      title: asset.original ? 'Estação Maré' : asset.info.filename.replace(/\.(glb|ifc)$/i, ''),
+      title: scene.title,
       original: asset.original,
+      spawnAccepted: !preferredSpawn || !!manual,
       dispose,
     };
   } catch (err) {
-    placement.remove(asset.content);
     dispose();
     throw err;
   }
