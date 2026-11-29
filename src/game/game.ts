@@ -18,6 +18,7 @@ import { avatar, releaseObject } from './art';
 import { InspectionCamera, type InspectionCameraState, type InspectionPreset } from './inspection-camera';
 import { InspectionSection, type InspectionSectionState, type SectionAxis } from './inspection-section';
 import { InspectionSelection, type InspectionPiece } from './inspection-selection';
+import { inspectionOpacity, type InspectionStyle } from './inspection-styles';
 import { allIfc, ifcFilterActive, ifcMatches, type IfcFilters } from './ifc-tree';
 
 type PlayRuntime = typeof import('./play-runtime');
@@ -684,7 +685,9 @@ export class Game {
     this.inspection.open(scene.box);
     this.inspectionSection = new InspectionSection(scene.box);
     const extra = scene.root.children.filter((node) => node !== scene.placement);
-    this.inspectionSelection = new InspectionSelection(scene.asset.content, scene.asset.ifcFaceOwners, extra);
+    this.inspectionSelection = new InspectionSelection(
+      scene.asset.content, scene.asset.ifcFaceOwners, extra, scene.asset.ifcSpatial,
+    );
     this.stage.scene.add(this.inspectionSelection.objects);
     if (player) {
       const { root, scout } = player.actor;
@@ -700,6 +703,8 @@ export class Game {
       inspectionPreset: this.inspection.preset,
       inspectionPiece: null,
       inspectionVisibility: 'all',
+      inspectionStyle: 'original',
+      inspectionOpacity: inspectionOpacity.initial,
       inspectionIfc: scene.asset.ifcSpatial ?? null,
       inspectionIfcOpen: false,
       inspectionIfcFilters: allIfc,
@@ -719,6 +724,14 @@ export class Game {
     if (this.view.phase !== 'inspecting') return;
     this.inspection.setPreset(preset);
     this.patch({ inspectionPreset: this.inspection.preset });
+  }
+  setInspectionStyle(style: InspectionStyle) {
+    if (this.view.phase !== 'inspecting' || this.view.busy) return;
+    if (this.inspectionSelection?.setStyle(style)) this.patch({ inspectionStyle: style });
+  }
+  setInspectionOpacity(percent: number) {
+    if (this.view.phase !== 'inspecting' || this.view.busy || !this.inspectionSelection) return;
+    this.patch({ inspectionOpacity: this.inspectionSelection.setOpacity(percent) });
   }
   captureInspectionView(): InspectionViewState | null {
     if (this.view.phase !== 'inspecting') return null;
@@ -892,6 +905,7 @@ export class Game {
     this.inspectionSection = undefined;
     this.patch({
       inspectionVisibility: 'all', inspectionSection: null, inspectionSectionAxes: [],
+      inspectionStyle: 'original', inspectionOpacity: inspectionOpacity.initial,
       inspectionIfc: null, inspectionIfcOpen: false, inspectionIfcFilters: allIfc, inspectionIfcNotice: '',
     });
     this.stage.setInspection(false);
@@ -1144,17 +1158,13 @@ export class Game {
   private renderInspection() {
     const { renderer, stage, inspection } = this;
     const planes = this.inspectionSection?.planes;
-    if (!planes?.length) {
-      renderer.render(stage.scene, inspection.camera);
-      return;
-    }
     const previous = renderer.clippingPlanes, shadows = stage.sun.castShadow;
-    renderer.clippingPlanes = planes;
-    // O clipping global não entra no mapa de sombras do Three. Evita que a fachada
-    // retirada ainda escureça os elementos expostos pelo plano.
-    stage.sun.castShadow = false;
+    if (planes?.length) renderer.clippingPlanes = planes;
+    // Uma sombra opaca pode esconder a geometria revelada pelo corte ou pela transparência.
+    if (planes?.length || (this.view.inspectionStyle === 'transparent' &&
+        this.view.inspectionOpacity < inspectionOpacity.max)) stage.sun.castShadow = false;
     try {
-      renderer.render(stage.scene, inspection.camera);
+      this.inspectionSelection?.withAppearance(() => renderer.render(stage.scene, inspection.camera));
     } finally {
       renderer.clippingPlanes = previous;
       stage.sun.castShadow = shadows;

@@ -57,6 +57,8 @@ Na barra **Corte**, escolha **Horizontal** para inspecionar pavimentos ou **Vert
 
 Em um IFC, abra **Pavimentos IFC** para navegar pelas peças com geometria, agrupadas por pavimento e classe do próprio arquivo. As peças sem vínculo espacial explícito aparecem em **Sem pavimento**. Os filtros alteram a vista. A busca por nome, GlobalId ou número da peça (#ID) restringe só os resultados do painel. Selecione uma peça na árvore para destacá-la e abrir a ficha. No modelo de exemplo **Pavilhão de Concreto**, escolha **Galeria → Lajes · IfcSlab** e procure por **Laje da galeria**. **Começar passeio neste pavimento** valida um piso associado, com espaço livre para o personagem. Se ele não existir, a inspeção permanece aberta.
 
+Na barra **Visual**, **Arestas** realça os contornos e quinas sem mostrar as diagonais da malha. **Cores por classe IFC** dá uma cor consistente a cada classe e exibe a legenda. Peças sem classe usam cinza. **Transparência** permite regular a opacidade do modelo sem alterar o destaque da seleção. Troque entre os estilos mantendo filtros, seleção e corte. **Materiais originais** restaura a aparência do arquivo. Para conferir, filtre **Galeria → Lajes · IfcSlab** no **Pavilhão de Concreto**, selecione a laje e alterne os quatro estilos. Em GLB, use materiais originais, arestas ou transparência.
+
 Para experimentar, importe `public/modelos/pavilhao-de-concreto.ifc` e selecione uma viga e um pilar próximos. Depois importe `public/modelos/estacao-mare.glb` (gerado por `npm run modelo`) e selecione uma malha. Saia com **Voltar ao personagem/drone** ou, sem peça selecionada, com **Esc**. A exploração retoma do mesmo ponto, sem recarregar o cenário.
 
 ### Recorde do Desafio

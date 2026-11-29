@@ -1474,6 +1474,8 @@ kbd {
   font-weight: 600;
   padding-inline: 5px;
 }
+.inspection-style,
+.inspection-opacity,
 .inspection-cut,
 .inspection-cut-position,
 .inspection-cut-track {
@@ -1481,13 +1483,18 @@ kbd {
   align-items: center;
   gap: 6px;
 }
+.inspection-style,
 .inspection-cut {
   flex-wrap: wrap;
   border-top: 1px solid #b9d5c833;
   padding-top: 6px;
 }
+.inspection-opacity,
 .inspection-cut-position { flex-wrap: wrap; }
+.inspection-opacity label,
+.inspection-opacity output,
 .inspection-cut-position label,
+.inspection-opacity output,
 .inspection-cut-position output {
   color: var(--muted);
   font-size: 12px;
@@ -1496,6 +1503,7 @@ kbd {
   color: #ffe0a4;
   font-variant-numeric: tabular-nums;
 }
+.inspection-opacity input,
 .inspection-cut-track input {
   width: clamp(100px, 16vw, 200px);
   margin: 0;
@@ -1503,10 +1511,31 @@ kbd {
   cursor: ew-resize;
 }
 .inspection-cut-track button { padding-inline: 5px; }
+.inspection-opacity input:focus-visible,
 .inspection-cut-track input:focus-visible {
   outline: 2px solid #fff2b8;
   outline-offset: 2px;
 }
+.inspection-style-legend { position: relative; font-size: 13px; color: #ffe7b7; }
+.inspection-style-legend summary { padding: 5px 8px; cursor: pointer; }
+.inspection-style-legend ul {
+  position: absolute;
+  z-index: 2;
+  top: 100%;
+  left: 0;
+  width: min(235px, 70vw);
+  max-height: min(180px, 30vh);
+  overflow: auto;
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 7px 10px;
+  border: 1px solid #b9d5c84d;
+  border-radius: 5px;
+  background: #173539;
+  color: var(--ivory);
+}
+.inspection-style-legend li { display: flex; align-items: center; gap: 7px; padding: 3px 0; overflow-wrap: anywhere; }
+.inspection-style-legend i { flex: 0 0 12px; height: 12px; border: 1px solid #ffffff40; border-radius: 2px; }
 .inspection-help {
   grid-row: 3;
   flex-wrap: wrap;
@@ -1661,6 +1690,7 @@ kbd {
   .inspection-topline { flex-wrap: wrap; }
   .inspection-views { gap: 4px; }
   .inspection-toolbar button { min-height: 30px; padding-inline: 7px; }
+  .inspection-style-legend ul { position: static; }
 }
 @media (pointer: coarse) {
   .inspection-mouse,

@@ -4,6 +4,7 @@ import * as T from 'three';
 import { createServer } from 'vite';
 import { ifcFaceOwner } from '../src/import/ifc-data.ts';
 import { InspectionSection } from '../src/game/inspection-section.ts';
+import { ifcStyleColor, inspectionOpacity } from '../src/game/inspection-styles.ts';
 
 let server, InspectionSelection;
 before(async () => {
@@ -29,6 +30,7 @@ function geometry(centers) {
   return geo;
 }
 const material = () => new T.MeshBasicMaterial({ side: T.DoubleSide });
+const outlines = (selection) => selection.objects.getObjectByName('Arestas de inspeção');
 function pick(selector, x, y) {
   const point = new T.Vector3(x, y, 0).project(camera);
   return selector.pick(point.x, point.y, camera);
@@ -234,6 +236,134 @@ test('ocultar uma malha GLB não equivale a ocultar suas filhas e preserva as ca
   assert.equal(pick(selection, 4, 0), null);
 });
 
+test('um lote IFC recebe cores por peça sem alterar a seleção, o filtro ou o material original', () => {
+  const root = new T.Group(), original = material();
+  const geo = geometry([[-2, 0], [0, 0], [2, 0]]);
+  const originalColors = new T.Float32BufferAttribute(new Float32Array(27).fill(0.5), 3);
+  geo.setAttribute('color', originalColors);
+  const mesh = new T.Mesh(geo, original);
+  root.add(mesh);
+  const selection = new InspectionSelection(root, new Map([[mesh, Uint32Array.of(0, 11, 1, 22, 2, 33)]]), [], {
+    storeys: [],
+    elements: [
+      { expressId: 11, ifcClass: 'IfcColumn', storeyId: null, name: null, globalId: null },
+      { expressId: 22, ifcClass: 'IfcBeam', storeyId: null, name: 'V22', globalId: null },
+    ],
+  });
+  selection.filterIfc(new Set([11, 33]));
+  const groups = geo.groups, originalArray = mesh.material;
+  const target = pick(selection, -2, 0);
+  selection.show(target);
+  let tinted, tintedColors, disposed = 0;
+  assert.equal(selection.setStyle('ifc'), true);
+  assert.throws(() => selection.withAppearance(() => {
+    [tinted] = mesh.material;
+    tintedColors = geo.getAttribute('color');
+    assert.notEqual(tinted, original);
+    assert.equal(tinted.vertexColors, true);
+    const colorAt = (i) => new T.Color(tintedColors.getX(i), tintedColors.getY(i), tintedColors.getZ(i));
+    for (const [i, name] of [[0, 'IfcColumn'], [3, 'IfcBeam'], [6, null]]) {
+      const expected = new T.Color(ifcStyleColor(name));
+      assert.ok(colorAt(i).toArray().every((value, c) => Math.abs(value - expected.toArray()[c]) < 1 / 255));
+    }
+    assert.notEqual(ifcStyleColor('IfcColumn'), ifcStyleColor('IfcBeam'));
+    tinted.addEventListener('dispose', () => { disposed++; });
+    throw Error('fim do quadro');
+  }), /fim do quadro/);
+  assert.equal(mesh.material, originalArray);
+  assert.equal(geo.getAttribute('color'), originalColors);
+  assert.equal(geo.groups, groups);
+  assert.equal(pick(selection, 0, 0), null);
+  assert.equal(pick(selection, -2, 0)?.expressId, 11);
+  assert.equal(selection.highlight.children.length, 1);
+  selection.setStyle('original');
+  selection.withAppearance(() => assert.equal(geo.getAttribute('color'), originalColors));
+  selection.setStyle('ifc');
+  selection.withAppearance(() => {
+    assert.equal(mesh.material[0], tinted);
+    assert.equal(geo.getAttribute('color'), tintedColors);
+  });
+  selection.dispose();
+  assert.equal(disposed, 1);
+  assert.equal(mesh.material, original);
+});
+
+test('a transparência preserva a cor, a textura e a cobertura alpha e reaproveita o material', () => {
+  const root = new T.Group();
+  const base = new T.MeshStandardMaterial({
+    color: 0x8b2717, map: new T.Texture(), opacity: 0.8, alphaTest: 0.25, transparent: true,
+  });
+  const front = new T.Mesh(geometry([[0, 0]]), base);
+  const side = new T.Mesh(geometry([[2, 0]]), base);
+  root.add(front, side);
+  const selection = new InspectionSelection(root);
+  assert.equal(selection.setStyle('ifc'), false);
+  assert.equal(selection.setStyle('transparent'), true);
+  assert.equal(selection.setOpacity(inspectionOpacity.initial), inspectionOpacity.initial);
+  const clone = selection.withAppearance(() => {
+    assert.equal(front.material, side.material);
+    assert.notEqual(front.material, base);
+    assert.equal(front.material.color.getHex(), base.color.getHex());
+    assert.equal(front.material.map, base.map);
+    assert.equal(front.material.depthWrite, false);
+    assert.ok(Math.abs(front.material.opacity - 0.36) < 1e-9);
+    assert.ok(Math.abs(front.material.alphaTest - 0.1125) < 1e-9);
+    return front.material;
+  });
+  assert.equal(front.material, base);
+  assert.equal(pick(selection, 0, 0)?.mesh, front);
+  assert.equal(selection.setOpacity(10), inspectionOpacity.min);
+  selection.withAppearance(() => {
+    assert.equal(front.material, clone);
+    assert.equal(clone.opacity, 0.12);
+  });
+  selection.setOpacity(100);
+  selection.withAppearance(() => assert.equal(front.material, base));
+  selection.setStyle('original');
+  selection.withAppearance(() => assert.equal(front.material, base));
+  let disposed = 0, textureDisposed = 0;
+  clone.addEventListener('dispose', () => { disposed++; });
+  base.map.addEventListener('dispose', () => { textureDisposed++; });
+  selection.dispose();
+  assert.equal(disposed, 1);
+  assert.equal(textureDisposed, 0);
+});
+
+test('as arestas não incluem a diagonal coplanar e ignoram triângulos filtrados no mesmo lote', () => {
+  const root = new T.Group();
+  const plan = new T.Mesh(new T.PlaneGeometry(2, 2), material());
+  plan.position.x = 5;
+  const batch = new T.Mesh(geometry([[-2, 0], [2, 0]]), material());
+  root.add(plan, batch);
+  const selection = new InspectionSelection(root, new Map([
+    [plan, Uint32Array.of(0, 3)], [batch, Uint32Array.of(0, 11, 1, 22)],
+  ]));
+  selection.filterIfc(new Set([3, 22]));
+  selection.setStyle('edges');
+  selection.withAppearance(() => {
+    const [planeEdge, batchEdge] = outlines(selection).children;
+    assert.equal(planeEdge.geometry.getAttribute('position').count, 8);
+    assert.equal(batchEdge.geometry.getAttribute('position').count, 6);
+    const positions = batchEdge.geometry.getAttribute('position');
+    assert.ok(Array.from(positions.array).filter((_, i) => i % 3 === 0).every((x) => x > 1));
+  });
+  const [planeEdge] = outlines(selection).children;
+  selection.setStyle('original');
+  assert.equal(outlines(selection).visible, false);
+  selection.setStyle('edges');
+  selection.withAppearance(() => assert.equal(outlines(selection).children[0], planeEdge));
+  let disposed = 0;
+  planeEdge.geometry.addEventListener('dispose', () => { disposed++; });
+  selection.filterIfc(new Set([11]));
+  selection.withAppearance(() => {
+    assert.equal(outlines(selection).children.length, 1);
+    const positions = outlines(selection).children[0].geometry.getAttribute('position');
+    assert.ok(Array.from(positions.array).filter((_, i) => i % 3 === 0).every((x) => x < -1));
+  });
+  assert.equal(disposed, 1);
+  selection.dispose();
+});
+
 test('o GLB instanciado renderiza só os sobreviventes sem mudar matrizes ou identidade do arquivo', (t) => {
   const root = new T.Group(), scene = new T.Scene();
   root.position.x = 3;
@@ -270,6 +400,13 @@ test('o GLB instanciado renderiza só os sobreviventes sem mudar matrizes ou ide
   assert.equal(visible?.mesh, mesh);
   assert.equal(visible?.instanceId, 1);
   assert.ok(selection.show(visible).min.z < 0);
+  selection.setStyle('edges');
+  selection.withAppearance(() => {
+    const [wire] = outlines(selection).children;
+    assert.equal(wire.geometry.instanceCount, 1);
+    assert.equal(wire.geometry.getAttribute('edgeInstance').array[14], -1);
+    assert.equal(wire.matrix.elements[12], 3);
+  });
   selection.restoreVisibility();
   assert.equal(views.children.length, 0);
   assert.equal(mesh.layers.mask, 1);

@@ -1,9 +1,11 @@
+import { useMemo } from 'react';
 import { ArrowLeft, BoxSelect, ChevronLeft, ChevronRight, Crosshair, Eye, EyeOff, Focus, FolderOpen, Layers, LoaderCircle, MapPin, Ruler, ScanLine, X } from 'lucide-react';
 import { IfcBrowser } from './IfcBrowser';
 import type { Game } from './game/game';
 import { inspectionPresets, type InspectionPreset } from './game/inspection-camera';
 import { sectionAxisLabels, sectionSteps, type SectionAxis } from './game/inspection-section';
-import { ifcFilterActive, unassigned } from './game/ifc-tree';
+import { categoryLabel, ifcCategories, ifcFilterActive, unassigned } from './game/ifc-tree';
+import { ifcStyleColor, inspectionOpacity, inspectionStyles, type InspectionStyle } from './game/inspection-styles';
 import type { InspectionPieceView, View } from './game/types';
 
 const presets = Object.keys(inspectionPresets) as InspectionPreset[];
@@ -11,6 +13,50 @@ const missing = 'Não informado';
 const cutAxes = Object.keys(sectionAxisLabels) as SectionAxis[];
 const cutNudge = 25;
 const metres = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+const styles = Object.keys(inspectionStyles) as InspectionStyle[];
+
+function StyleControls({ game, view }: { game: Game; view: View }) {
+  const style = view.inspectionStyle;
+  const index = view.inspectionIfc;
+  const { floor, category } = view.inspectionIfcFilters;
+  const colors = useMemo(() => index && style === 'ifc'
+    ? category ? [category] : ifcCategories(index, floor)
+    : [], [index, style, category, floor]);
+  return (
+    <div className="inspection-style" role="group" aria-label="Estilos de visualização">
+      <span className="micro" aria-hidden="true">Visual</span>
+      {styles.map((key) => (
+        <button type="button" key={key} data-pad aria-pressed={style === key}
+          title={key === 'ifc' && !index ? 'Disponível apenas em modelos IFC' : undefined}
+          disabled={!!view.busy || (key === 'ifc' && !index)}
+          onClick={() => game.setInspectionStyle(key)}>
+          {inspectionStyles[key]}
+        </button>
+      ))}
+      {style === 'transparent' && (
+        <div className="inspection-opacity">
+          <label htmlFor="inspection-opacity">Opacidade do modelo</label>
+          <input id="inspection-opacity" type="range" min={inspectionOpacity.min} max={inspectionOpacity.max}
+            value={view.inspectionOpacity} aria-valuetext={view.inspectionOpacity + '%'} disabled={!!view.busy}
+            onChange={({ currentTarget }) => game.setInspectionOpacity(currentTarget.valueAsNumber)} />
+          <output htmlFor="inspection-opacity">{view.inspectionOpacity}%</output>
+        </div>
+      )}
+      {style === 'ifc' && colors.length > 0 && (
+        <details className="inspection-style-legend">
+          <summary>Legenda IFC</summary>
+          <ul aria-label="Cores das classes IFC">
+            {colors.map((key) => (
+              <li key={key}>
+                <i aria-hidden="true" style={{ backgroundColor: ifcStyleColor(key) }} /> {categoryLabel(key)}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
 
 function SectionControls({ game, view }: { game: Game; view: View }) {
   const cut = view.inspectionSection;
@@ -215,6 +261,7 @@ export function InspectionPanel({ game, view, onPick }: { game: Game; view: View
               view.inspectionVisibility === 'hidden' ? 'Há peças ocultas' : ''}
           </span>
         </div>
+        <StyleControls game={game} view={view} />
         <SectionControls game={game} view={view} />
       </header>
       {(ifcIndex || view.inspectionPiece) && (
