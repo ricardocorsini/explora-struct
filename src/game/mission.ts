@@ -238,6 +238,7 @@ export class Mission {
   aim(cam: T.PerspectiveCamera, player: Player, fire: boolean) {
     const look = cam.getWorldDirection(new T.Vector3());
     const throughCrosshair = this.trace(cam.position, look, 58);
+    player.setSight(throughCrosshair.distance < 58 ? throughCrosshair.point : null);
     if (player.weaponRaised) player.actor.pointEmitter(throughCrosshair.point);
     const { origin, hit } = this.pulsePath(player, throughCrosshair.point);
     if (fire && this.cooldown <= 0) {

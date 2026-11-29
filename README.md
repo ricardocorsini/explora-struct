@@ -58,7 +58,7 @@ O dano pode chegar a **60%** em ambos os modos. Acima desse valor, o cronômetro
 | Correr | Shift + movimento | Analógico até o fim ou L3 + movimento |
 | Olhar | Mouse ou setas | Analógico direito |
 | Saltar | Espaço | ✕ |
-| Dar impulso | E | □ |
+| Dar impulso na direção do movimento | E + WASD | □ + analógico esquerdo |
 | Pilotar ou recolher o drone | V | △ (Y no Xbox) |
 | Acionar o propulsor do drone | Segurar Espaço | Segurar ✕ ou R1 (A ou RB no Xbox) |
 | Mirar | Segure o botão direito ou Q | Segure L2 |
@@ -68,6 +68,10 @@ O dano pode chegar a **60%** em ambos os modos. Acima desse valor, o cronômetro
 | Navegar no menu | Tab, setas e Enter | Direcional e ✕. ○ volta |
 
 No Desafio, a câmera fica sobre o ombro direito e deixa o personagem à esquerda da mira. Segure o botão direito para aproximar a câmera. Com ele pressionado, clique com o esquerdo para um pulso ou segure para uma sequência. No controle, a mesma combinação usa L2 e R2. O tiro livre funciona com o botão esquerdo sozinho. Se a câmera encostar em uma parede, o personagem fica translúcido para deixar o alvo visível.
+
+Com a mira levantada, o tronco acompanha o ponto visado e as pernas seguem a direção do movimento. Mantenha o botão direito ou L2, escolha a direção com WASD ou o analógico esquerdo e use **E** ou **□** para dar um impulso. Você pode disparar durante o deslocamento. O ponto que estava sob a mira permanece enquadrado durante o impulso até você mover o mouse, usar o analógico direito ou soltar a mira. Sem direção de movimento, o impulso segue para a frente.
+
+Em degraus, a câmera suaviza a variação de altura. Ao passar junto de um pilar ou atravessar um recorte, ela se aproxima do personagem e recupera a distância gradualmente. A frenagem e o pouso mudam a postura do piloto. Quedas maiores produzem um som mais forte e levantam poeira no ponto de contato.
 
 Um toque dá um salto curto. Segure o botão para alcançar mais altura. Você pode usar um impulso no ar antes do próximo pouso. Se o navegador liberar o mouse, clique no cenário para capturá-lo novamente. No menu do jogo, **Controles** mostra os comandos. Para detectar o gamepad, pressione um botão após conectá-lo. O mapeamento usa o padrão Web Gamepad.
 

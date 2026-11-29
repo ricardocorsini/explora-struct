@@ -456,7 +456,6 @@ export class Game {
     this.orbit = 0.72;
     this.elevation = 0.37;
     this.framing = 1;
-    if (this.player) this.player.actor.root.visible = false;
     this.preview();
   }
   back() {
@@ -523,7 +522,7 @@ export class Game {
   }
   private preview() {
     if (!this.level || !this.player) return;
-    this.player.actor.root.visible = false;
+    this.player.hide();
     this.mission!.showObjectives(this.view.mode === 'game');
     const own = this.level.original,
       placing = this.view.phase === 'placing',
@@ -620,6 +619,7 @@ export class Game {
       const block = level.terrain.castRay(new R.Ray(this.chest, line.normalize()), reach, false);
       if (reach > 12 || (block >= 0 && block < reach - 0.04)) target = null;
     }
+    player.setSight(target?.point ?? null);
     const large = size === 'pilot';
     const metered = large && this.view.mode === 'game';
     const empty = metered && !this.view.largeCharges;
@@ -675,6 +675,7 @@ export class Game {
       if (selection && !drone.active) {
         this.cancelCut();
         this.input.handOver();
+        player.setSight(null);
         player.armed = true;
         this.patch({ tool: selection });
       }

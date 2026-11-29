@@ -5,7 +5,8 @@ import { FEET, HALF, RADIUS, type Level } from './level';
 import { avatar, releaseObject } from './art';
 import type { AudioFX } from './audio';
 import { ScoutDrone } from './scout';
-import { cameraTravel } from './camera';
+import { ShoulderBoom } from './camera';
+import { LandingDust } from './landing-dust';
 
 const clamp = T.MathUtils.clamp,
   Y = new T.Vector3(0, 1, 0);
@@ -27,7 +28,17 @@ export class Player {
   aiming = false;
   private hipFireTime = 0;
   private aimBlend = 0;
-  private cameraTravel = 1;
+  private boom = new ShoulderBoom();
+  private eyeHeight = NaN;
+  private shoulderFraction = 1;
+  private dust = new LandingDust();
+  private sight: T.Vector3 | null = null;
+  private dashFocus: T.Vector3 | null = null;
+  private airTime = 0;
+  private landing = 0;
+  private brake = 0;
+  private dashBlend = 0;
+  private groundVelocity = new T.Vector3();
   private jumpBuffer = 0;
   private grace = 0;
   private jumping = false;
@@ -63,6 +74,11 @@ export class Player {
     this.feet.copy(this.checkpoint);
     this.previous.copy(this.feet);
     this.velocity.set(0, 0, 0);
+    this.groundVelocity.set(0, 0, 0);
+    this.airTime = this.landing = this.brake = this.dashBlend = 0;
+    this.sight = this.dashFocus = null;
+    this.dust.clear();
+    this.actor.resetPose();
     const loc = { x: this.feet.x, y: this.feet.y + FEET + 0.018, z: this.feet.z };
     this.body.setTranslation(loc, true);
     this.body.setNextKinematicTranslation(loc);
@@ -76,7 +92,9 @@ export class Player {
       this.heading = Math.PI - this.yaw;
       this.aiming = false;
       this.hipFireTime = this.aimBlend = 0;
-      this.cameraTravel = 1;
+      this.boom.reset();
+      this.eyeHeight = NaN;
+      this.shoulderFraction = 1;
     }
     this.actor.root.position.copy(this.feet);
     this.actor.root.rotation.y = this.heading;
@@ -84,13 +102,23 @@ export class Player {
   get weaponRaised() {
     return this.aiming || this.hipFireTime > 0;
   }
+  setSight(point: T.Vector3 | null) {
+    this.sight = point;
+  }
+  hide() {
+    this.actor.root.visible = false;
+    this.dust.clear();
+  }
   standBy() {
+    this.sight = this.dashFocus = null;
     this.velocity.x = this.velocity.z = 0;
     this.aiming = this.jumping = false;
     this.dashLeft = this.jumpBuffer = this.hipFireTime = 0;
     this.actor.setOpacity(1);
   }
   look(input: Input, dt: number) {
+    if (!input.aim || input.lookX || input.lookY || input.recenter)
+      this.sight = this.dashFocus = null;
     this.yaw += input.lookX;
     this.pitch = clamp(this.pitch + input.lookY, -1.12, 1.04);
     input.lookX = input.lookY = 0;
@@ -108,6 +136,14 @@ export class Player {
       moveZ = input?.moveZ ?? 0;
     const x = moveX * Math.cos(this.yaw) + moveZ * Math.sin(this.yaw);
     const z = moveX * Math.sin(this.yaw) - moveZ * Math.cos(this.yaw);
+    const previousSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    const alignedSpeed =
+      previousSpeed > 0.01
+        ? ((x * this.velocity.x + z * this.velocity.z) * speed) / previousSpeed
+        : 0;
+    const braking =
+      this.grounded && previousSpeed > 2 ? clamp((previousSpeed - alignedSpeed) / 6, 0, 1) : 0;
+    this.brake = T.MathUtils.damp(this.brake, braking, braking > this.brake ? 35 : 10, dt);
     const accel = 1 - Math.exp(-dt * (this.grounded ? 15 : 5.8));
     this.velocity.x = T.MathUtils.lerp(this.velocity.x, x * speed, accel);
     this.velocity.z = T.MathUtils.lerp(this.velocity.z, z * speed, accel);
@@ -133,8 +169,11 @@ export class Player {
     }
     if (input?.dash && !this.dashUsed && this.dashCooldown <= 0) {
       this.dashVector.set(x, 0, z);
-      if (this.dashVector.lengthSq() < 0.02)
-        this.dashVector.set(Math.sin(this.heading), 0, Math.cos(this.heading));
+      if (this.dashVector.lengthSq() < 0.02) {
+        const heading = this.weaponRaised ? Math.PI - this.yaw : this.heading;
+        this.dashVector.set(Math.sin(heading), 0, Math.cos(heading));
+      }
+      this.dashFocus = this.aiming ? this.sight : null;
       this.dashVector.normalize();
       this.dashUsed = true;
       this.dashLeft = 0.215;
@@ -145,11 +184,18 @@ export class Player {
     this.velocity.y = Math.max(-25, this.velocity.y - 23.8 * dt);
     this.desired.copy(this.velocity);
     if (this.dashLeft > 0) {
-      this.dashLeft -= dt;
+      this.dashLeft = Math.max(0, this.dashLeft - dt);
       this.desired.x = this.dashVector.x * 12.6;
       this.desired.z = this.dashVector.z * 12.6;
       if (!this.grounded) this.desired.y = Math.max(-1.4, this.desired.y);
     }
+    this.dashBlend = T.MathUtils.damp(
+      this.dashBlend,
+      this.dashLeft > 0 ? 1 : 0,
+      this.dashLeft > 0 ? 32 : 11,
+      dt,
+    );
+    const fallSpeed = -this.desired.y;
     this.desired.multiplyScalar(dt);
     const w = this.level.world;
     this.controller.computeColliderMovement(
@@ -167,6 +213,19 @@ export class Player {
     w.step();
     this.feet.copy(this.body.translation());
     this.feet.y -= FEET;
+    this.groundVelocity.set(move.x / dt, 0, move.z / dt);
+    this.landing = Math.max(0, this.landing - 3.4 * dt);
+    if (!this.grounded) this.airTime += dt;
+    else {
+      if (this.airTime > 0.1 && fallSpeed > 2.6) {
+        this.landing = 0.12 + 0.88 * T.MathUtils.smoothstep(fallSpeed, 3.2, 12);
+        this.audio.play('land', 0.2 + 0.8 * this.landing);
+        if (this.landing > 0.36 && this.actor.root.parent) {
+          this.dust.emit(this.actor.root.parent, this.feet, this.landing);
+        }
+      }
+      this.airTime = 0;
+    }
     if (this.weaponRaised || Math.hypot(x, z) > 0.05) {
       const angle = this.weaponRaised ? Math.PI - this.yaw : Math.atan2(x, z);
       const diff = Math.atan2(Math.sin(angle - this.heading), Math.cos(angle - this.heading));
@@ -177,58 +236,88 @@ export class Player {
     const visual = this.actor.root;
     visual.position.lerpVectors(this.previous, this.feet, alpha);
     visual.rotation.y = this.heading;
-    this.actor.animate(
-      dt,
-      Math.hypot(this.velocity.x, this.velocity.z),
-      this.grounded,
-      this.weaponRaised,
-      this.dashLeft > 0,
-      t,
-    );
+    const sin = Math.sin(this.heading),
+      cos = Math.cos(this.heading);
+    this.actor.animate(dt, t, {
+      forward: this.groundVelocity.x * sin + this.groundVelocity.z * cos,
+      side: this.groundVelocity.x * cos - this.groundVelocity.z * sin,
+      grounded: this.grounded,
+      aimPitch: this.weaponRaised ? this.pitch : null,
+      dash: this.dashBlend,
+      brake: this.brake,
+      landing: this.landing,
+    });
+    this.dust.update(dt);
   }
   frame(cam: T.PerspectiveCamera, alpha: number, dt: number, t: number) {
     this.pose(alpha, dt, t);
     const visual = this.actor.root;
+    const eye = this.cameraPivot.copy(visual.position).addScaledVector(Y, this.armed ? 1.46 : 1.38);
+    // Amortece os degraus. Saltos e quedas continuam acompanhando o piloto.
+    if (this.grounded && Number.isFinite(this.eyeHeight)) {
+      this.eyeHeight = clamp(
+        T.MathUtils.damp(this.eyeHeight, eye.y, 13, dt),
+        eye.y - 0.22,
+        eye.y + 0.15,
+      );
+    } else this.eyeHeight = eye.y;
+    eye.y = this.eyeHeight;
+    this.aimBlend = T.MathUtils.damp(this.aimBlend, this.aiming ? 1 : 0, 14, dt);
+    const distance = T.MathUtils.lerp(this.armed ? 4.35 : 4.55, 2.55, this.aimBlend);
+    const shoulder = this.armed
+      ? clamp(cam.aspect * 0.56, 0.52, 1.35)
+      : T.MathUtils.lerp(0.22, 0.62, this.aimBlend);
+    if (this.dashFocus) {
+      const to = this.cameraTarget.subVectors(this.dashFocus, eye);
+      const range = Math.hypot(to.x, to.z);
+      const offset = shoulder * this.shoulderFraction;
+      // Não girar para trás quando o piloto passa por um alvo muito próximo.
+      if (to.x * Math.sin(this.yaw) - to.z * Math.cos(this.yaw) < 1 || range <= offset) {
+        this.dashFocus = null;
+      } else {
+        this.yaw = Math.atan2(to.x, -to.z) - Math.asin(offset / range);
+        this.pitch = clamp(
+          Math.atan2(to.y, Math.sqrt(range * range - offset * offset)),
+          -1.12,
+          1.04,
+        );
+      }
+    }
     const forward = this.camForward.set(
       Math.sin(this.yaw) * Math.cos(this.pitch),
       Math.sin(this.pitch),
       -Math.cos(this.yaw) * Math.cos(this.pitch),
     );
     const right = this.camRight.set(Math.cos(this.yaw), 0, Math.sin(this.yaw));
-    const eye = this.cameraPivot.copy(visual.position).addScaledVector(Y, this.armed ? 1.46 : 1.38);
-    this.aimBlend = T.MathUtils.damp(this.aimBlend, this.aiming ? 1 : 0, 14, dt);
-    const distance = T.MathUtils.lerp(this.armed ? 4.35 : 4.55, 2.55, this.aimBlend);
-    // No Desafio a câmera se aproxima pela mesma linha de visão ao apertar a mira.
-    const shoulder = this.armed
-      ? clamp(cam.aspect * 0.56, 0.52, 1.35)
-      : T.MathUtils.lerp(0.22, 0.62, this.aimBlend);
     const delta = this.desired
       .copy(forward)
       .multiplyScalar(-distance)
       .addScaledVector(right, shoulder);
     const wanted = delta.length();
     delta.normalize();
-    this.cameraTravel = cameraTravel(this.level.world, eye, delta, wanted, this.cameraTravel, dt);
-    const cameraDistance = wanted * this.cameraTravel;
-    cam.position.copy(eye).addScaledVector(delta, cameraDistance);
-    const target = this.cameraTarget.copy(cam.position).add(forward);
-    if (!this.armed) target.lerp(eye.addScaledVector(forward, 0.38), 1 - this.aimBlend);
-    cam.lookAt(target);
     const fov = T.MathUtils.lerp(66, 54, this.aimBlend);
     if (Math.abs(cam.fov - fov) > 0.002) {
       cam.fov = fov;
       cam.updateProjectionMatrix();
     }
+    const cameraDistance = this.boom.solve(this.level.world, eye, delta, wanted, cam, dt);
+    this.shoulderFraction = cameraDistance / wanted;
+    cam.position.copy(eye).addScaledVector(delta, cameraDistance);
+    const target = this.cameraTarget.copy(cam.position).add(forward);
+    if (!this.armed) target.lerp(eye.addScaledVector(forward, 0.38), 1 - this.aimBlend);
+    cam.lookAt(this.dashFocus ?? target);
+    if (this.dashLeft <= 0) this.dashFocus = null;
     cam.updateMatrixWorld();
     // Se uma parede comprimir a câmera, só o avatar perde opacidade na linha da mira.
     const shoulderClearance = this.armed
-      ? T.MathUtils.smoothstep(shoulder * this.cameraTravel, 0.27, Math.min(0.65, shoulder))
+      ? T.MathUtils.smoothstep(shoulder * this.shoulderFraction, 0.27, Math.min(0.65, shoulder))
       : 1;
     const nearFade = T.MathUtils.smoothstep(cameraDistance, 0.33, 0.88);
     this.actor.setOpacity(nearFade * T.MathUtils.lerp(0.14, 1, shoulderClearance));
     visual.updateMatrixWorld(true);
   }
   dispose() {
+    this.dust.dispose();
     this.scout.dispose();
     this.actor.root.removeFromParent();
     releaseObject(this.actor.root, true);

@@ -133,6 +133,16 @@ function scoutModel(paint: Record<string, T.MeshStandardMaterial>) {
     },
   };
 }
+interface AvatarMotion {
+  forward: number;
+  side: number;
+  grounded: boolean;
+  aimPitch: number | null;
+  dash: number;
+  brake: number;
+  landing: number;
+}
+
 export function avatar() {
   const paint = Object.fromEntries(
     ['suit', 'stripe', 'ivory', 'dark', 'joint', 'visor', 'light', 'signal', 'teal'].map((key) => {
@@ -143,7 +153,10 @@ export function avatar() {
   );
   const finishes = Object.values(paint);
   const root = new T.Group(),
+    hips = pivot(root, 0, 0.74, 0),
     body = pivot(root, 0, 0.74, 0);
+  hips.name = 'Quadril';
+  body.name = 'Tronco';
   const dock = pivot(body, 0, 0.32, -0.365);
   const scout = scoutModel(paint);
   rounded(body, paint.suit, 0, 0.26, 0, 0.53, 0.58, 0.36, 0.12);
@@ -165,7 +178,7 @@ export function avatar() {
     rounded(head, paint.signal, side * 0.3, -0.017, 0, 0.032, 0.094, 0.1, 0.015);
   }
   const legs = [-1, 1].map((s) => {
-    const hip = pivot(body, s * 0.145, -0.035, 0);
+    const hip = pivot(hips, s * 0.145, -0.035, 0);
     rounded(hip, paint.dark, 0, -0.14, 0, 0.215, 0.3, 0.235, 0.065);
     const knee = pivot(hip, 0, -0.28, 0);
     rounded(knee, paint.suit, 0, -0.13, 0, 0.185, 0.28, 0.21);
@@ -205,29 +218,53 @@ export function avatar() {
       opacity = value;
       for (const finish of finishes) finish.opacity = value;
     },
-    animate(
-      dt: number,
-      speed: number,
-      grounded: boolean,
-      aim: boolean,
-      dash: boolean,
-      time: number,
-    ) {
-      stride += speed * dt * 2.15;
-      lift = T.MathUtils.damp(lift, aim ? 1 : 0, 18, dt);
-      const blend = Math.min(speed / 4, 1),
-        walk = Math.sin(stride);
-      body.position.y =
-        0.74 +
-        (grounded ? Math.abs(Math.cos(stride)) * 0.04 * blend : 0) +
-        0.009 * Math.sin(time * 2);
-      body.rotation.x = dash ? 0.32 : Math.min(speed * 0.014, 0.11);
+    resetPose() {
+      stride = lift = 0;
+      hips.rotation.set(0, 0, 0);
+      body.rotation.set(0, 0, 0);
+      for (const leg of legs) {
+        leg.hip.rotation.set(0, 0, 0);
+        leg.knee.rotation.set(0, 0, 0);
+      }
+    },
+    animate(dt: number, time: number, motion: AvatarMotion) {
+      const { forward, side, grounded, aimPitch, dash, brake, landing } = motion;
+      const speed = Math.hypot(forward, side);
+      const walkBlend = Math.min(speed / 4, 1);
+      const swingForward = forward / Math.max(4, speed);
+      const swingSide = side / Math.max(4, speed);
+      const follow = (value: number, target: number) => T.MathUtils.damp(value, target, 20, dt);
+      stride += Math.min(speed, 8) * dt * 2.15;
+      lift = follow(lift, aimPitch === null ? 0 : 1);
+      const walk = Math.sin(stride);
+      const crouch = 0.1 * dash + 0.085 * brake + 0.16 * landing;
+      hips.position.y =
+        0.74 - crouch + (grounded ? Math.abs(Math.cos(stride)) * 0.035 * walkBlend : 0);
+      body.position.y = hips.position.y + 0.007 * Math.sin(time * 2);
+      hips.rotation.y = follow(hips.rotation.y, swingSide * swingForward * 0.4);
+      body.rotation.x = follow(
+        body.rotation.x,
+        swingForward * (0.1 + dash * 0.27 - brake * 0.27) +
+          landing * 0.18 -
+          (aimPitch ?? 0) * lift * 0.46,
+      );
+      body.rotation.z = follow(body.rotation.z, -swingSide * (0.06 + 0.27 * dash - 0.17 * brake));
       legs.forEach(({ hip, knee }, i) => {
         const s = i === 0 ? 1 : -1;
-        hip.rotation.x = grounded ? walk * 0.68 * blend * s : i === 0 ? -0.58 : 0.52;
-        knee.rotation.x = grounded ? Math.max(0, -s * walk) * 0.72 * blend : 0.63;
-        const swing = -s * walk * 0.49 * blend - 0.11;
-        arms[i].shoulder.rotation.x = i === 0 ? T.MathUtils.lerp(swing, -1.12, lift) : swing;
+        const step = walk * s;
+        const reach = grounded ? -step * 0.68 * swingForward : s * -0.52;
+        hip.rotation.x = follow(hip.rotation.x, reach - crouch * 2.8 - s * dash * 0.16);
+        hip.rotation.z = follow(
+          hip.rotation.z,
+          step * swingSide * 0.55 - s * (0.05 * lift + 0.16 * dash),
+        );
+        knee.rotation.x = follow(
+          knee.rotation.x,
+          grounded ? Math.max(0, -step) * 0.7 * walkBlend + crouch * 5.6 : 0.68,
+        );
+        const swing = step * 0.48 * swingForward - 0.11;
+        arms[i].shoulder.rotation.x =
+          i === 0 ? T.MathUtils.lerp(swing, -1.12, lift) : swing - 0.15 * dash;
         arms[i].elbow.rotation.x = i === 0 ? T.MathUtils.lerp(-0.32, -0.3, lift) : -0.32;
       });
       const armPitch = arms[0].shoulder.rotation.x + arms[0].elbow.rotation.x + body.rotation.x;

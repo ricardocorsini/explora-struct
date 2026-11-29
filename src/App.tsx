@@ -37,7 +37,7 @@ const controls = [
   ['Correr', 'Shift + movimento', 'Analógico até o fim ou L3'],
   ['Câmera', 'Mouse ou setas', 'Analógico direito'],
   ['Saltar mais alto', 'Segurar Espaço', 'Segurar ✕'],
-  ['Impulso', 'E', '□'],
+  ['Impulso direcional', 'WASD + E', 'Analógico esquerdo + □'],
   ['Pilotar / recolher drone', 'V', '△'],
   ['Propulsor do drone', 'Segurar Espaço', 'Segurar ✕ ou R1'],
   ['Mirar', 'Segurar o botão direito', 'Segurar L2'],

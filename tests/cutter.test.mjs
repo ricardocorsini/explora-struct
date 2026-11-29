@@ -6,7 +6,7 @@ import { createServer } from 'vite';
 import { CutTrigger } from '../src/game/input.ts';
 import { findCutTarget } from '../src/game/cutter.ts';
 
-let server, buildLevel, Mission;
+let server, buildLevel, Mission, ShoulderBoom;
 before(async () => {
   server = await createServer({
     configFile: false,
@@ -17,6 +17,7 @@ before(async () => {
   const engine = await server.ssrLoadModule('/src/game/level.ts');
   await engine.initEngines();
   buildLevel = engine.buildLevel;
+  ({ ShoulderBoom } = await server.ssrLoadModule('/src/game/camera.ts'));
   ({ Mission } = await server.ssrLoadModule('/src/game/mission.ts'));
 });
 after(() => server?.close());
@@ -75,7 +76,14 @@ for (const scale of [1, 0.001]) {
       assert.equal(findCutTarget(level.cuttable, ray, 0.5), null);
       assert.ok(Math.abs(target.depth - 0.4) < 1e-4);
       assert.equal(level.measureDamage().percent, 0);
+      const boom = new ShoulderBoom();
+      const camera = new T.PerspectiveCamera(60, 1.5, 0.055);
+      const cameraDistance = () => boom.solve(level.world, origin, direction, 4.5, camera, 1 / 60);
+      const atWall = cameraDistance();
+      assert.ok(atWall < 3);
       assert.ok(level.cut(target, 'drone'));
+      for (let i = 0; i < 90; i++) cameraDistance();
+      assert.ok(cameraDistance() > 4.49);
       assert.equal(distance(origin), -1);
       const mission = new Mission(level, { play() {} }, () => {});
       t.after(() => mission.dispose());

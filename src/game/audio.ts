@@ -1,4 +1,5 @@
 type Cue =
+  | 'land'
   | 'jump'
   | 'dash'
   | 'pulse'
@@ -10,6 +11,7 @@ type Cue =
   | 'launch'
   | 'recall';
 const tones: Record<Cue, [number, number, number, OscillatorType]> = {
+  land: [125, 43, 0.13, 'triangle'],
   jump: [300, 620, 0.12, 'sine'],
   dash: [340, 100, 0.16, 'triangle'],
   pulse: [1150, 180, 0.12, 'sawtooth'],
@@ -33,7 +35,7 @@ export class AudioFX {
       /* O jogo também funciona em dispositivos sem áudio. */
     }
   }
-  play(cue: Cue) {
+  play(cue: Cue, strength = 1) {
     const ctx = this.ctx;
     if (!this.enabled || !ctx || ctx.state !== 'running') return;
     const [a, b, len, type] = tones[cue],
@@ -44,7 +46,7 @@ export class AudioFX {
     osc.frequency.setValueAtTime(a, time);
     osc.frequency.exponentialRampToValueAtTime(b, time + len);
     volume.gain.setValueAtTime(0.001, time);
-    volume.gain.exponentialRampToValueAtTime(cue === 'pulse' ? 0.045 : 0.085, time + 0.012);
+    volume.gain.exponentialRampToValueAtTime((cue === 'pulse' ? 0.045 : 0.085) * strength, time + 0.012);
     volume.gain.exponentialRampToValueAtTime(0.0001, time + len);
     osc.connect(volume);
     volume.connect(ctx.destination);
