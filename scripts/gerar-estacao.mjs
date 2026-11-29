@@ -279,6 +279,8 @@ for (const x of [-10.38, -10.04, -9.7]) {
 }
 marker('Chegada', 'spawn', [0, 0.03, 13.7], { yaw: 0 });
 marker('Relé do cais', 'relay', [-4.75, 0, 6.12]);
+marker('Rasante oeste', 'airPatrol', [2.15, 6.65, 5.5], { ordem: 0 });
+marker('Rasante leste', 'airPatrol', [8.7, 6.65, 5.5], { ordem: 1 });
 marker('Relé da galeria', 'relay', [8.8, 4.24, 5.74]);
 marker('Relé do mirante', 'relay', [-5.45, 8.46, -3.4]);
 for (const [i, arr] of [

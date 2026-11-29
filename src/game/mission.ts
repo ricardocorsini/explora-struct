@@ -1,5 +1,6 @@
 import * as T from 'three';
 import R from '@dimforge/rapier3d-compat';
+import { AirSentinel, findAirPatrol } from './air-sentinel';
 import { drone, relay, releaseObject } from './art';
 import { route, safeFloor, type Level } from './level';
 import type { Player } from './player';
@@ -22,6 +23,7 @@ interface Target {
   point: T.Vector3;
   distance: number;
   robot?: Bot;
+  flyer?: AirSentinel;
   beacon?: Beacon;
 }
 interface Beam {
@@ -36,6 +38,7 @@ const up = new T.Vector3(0, 1, 0),
 export class Mission {
   readonly root = new T.Group();
   private objectives = new T.Group();
+  readonly flyer: AirSentinel | null;
   readonly bots: Bot[] = [];
   readonly beacons: Beacon[] = [];
   hearts = 3;
@@ -55,6 +58,9 @@ export class Mission {
     private tell: (s: string) => void,
   ) {
     this.root.add(this.objectives);
+    const airPatrol = findAirPatrol(level);
+    this.flyer = airPatrol ? new AirSentinel(level.terrain, airPatrol, audio) : null;
+    if (this.flyer) this.objectives.add(this.flyer.art.root);
     level.layout.relays.forEach((p, i) => {
       const art = relay(i);
       art.root.position.copy(p);
@@ -87,6 +93,7 @@ export class Mission {
     this.cooldown = 0;
     this.immunity = 1.7;
     this.clearBeams();
+    this.flyer?.reset();
     this.beacons.forEach((b) => {
       b.on = false;
       b.art.crystal.color.setHex(0xffb43f);
@@ -154,23 +161,27 @@ export class Mission {
         false,
       );
       if (wall >= 0 && wall < dist - 0.1) return;
-      const piloting = player.scout.active;
-      if (piloting) player.scout.recall();
-      this.hearts--;
-      this.immunity = 2;
-      this.audio.play('hit');
-      if (this.hearts === 0) {
-        this.revive(player);
-        this.tell('Energia restaurada no ponto de retorno.');
-      } else {
-        player.releaseLedge();
-        player.velocity.addScaledVector(dir, 5.4);
-        this.tell(
-          piloting
-            ? 'Uma sentinela atingiu o piloto. Drone recolhido.'
-            : 'Contato com sentinela. Use o pulso para desativá-la.',
-        );
-      }
+      this.hitPilot(player, dir);
+    }
+  }
+  private hitPilot(player: Player, direction: T.Vector3) {
+    if (this.immunity > 0) return;
+    const piloting = player.scout.active;
+    if (piloting) player.scout.recall();
+    this.hearts--;
+    this.immunity = 2;
+    this.audio.play('hit');
+    if (this.hearts === 0) {
+      this.revive(player);
+      this.tell('Energia restaurada no ponto de retorno.');
+    } else {
+      player.releaseLedge();
+      player.velocity.addScaledVector(direction, 5.4);
+      this.tell(
+        piloting
+          ? 'Uma sentinela atingiu o piloto. Drone recolhido.'
+          : 'Contato com sentinela. Use o pulso para desativá-la.',
+      );
     }
   }
   revive(player: Player) {
@@ -182,6 +193,7 @@ export class Mission {
     const hit = this.level.terrain.castRay(new R.Ray(origin, dir), max, false);
     let distance = hit >= 0 ? hit : max,
       robot: Bot | undefined,
+      flyer: AirSentinel | undefined,
       beacon: Beacon | undefined;
     if (!this.objectives.visible) return { distance, point: origin.clone().addScaledVector(dir, distance) };
     this.ray.set(origin, dir);
@@ -198,6 +210,18 @@ export class Mission {
         }
       }
     }
+    if (this.flyer && this.flyer.phase !== 'stunned') {
+      this.sphere.center.copy(this.flyer.art.root.position);
+      this.sphere.radius = 0.49;
+      if (this.ray.intersectSphere(this.sphere, this.point)) {
+        const d = origin.distanceTo(this.point);
+        if (d < distance) {
+          distance = d;
+          flyer = this.flyer;
+          robot = undefined;
+        }
+      }
+    }
     for (const b of this.beacons) {
       if (b.on) continue;
       this.sphere.center.copy(b.art.root.position).addScaledVector(up, 1.24);
@@ -208,10 +232,11 @@ export class Mission {
           distance = d;
           beacon = b;
           robot = undefined;
+          flyer = undefined;
         }
       }
     }
-    return { distance, point: origin.clone().addScaledVector(dir, distance), robot, beacon };
+    return { distance, point: origin.clone().addScaledVector(dir, distance), robot, flyer, beacon };
   }
   private pulsePath(player: Player, target: T.Vector3): { origin: T.Vector3; hit: Target } {
     const muzzle = player.actor.muzzle.getWorldPosition(new T.Vector3());
@@ -256,6 +281,10 @@ export class Mission {
         this.audio.play('robot');
         this.tell('Sentinela desativada por 5 segundos.');
       }
+      if (hit.flyer?.stun()) {
+        this.audio.play('robot');
+        this.tell('Sentinela de rasante desativada.');
+      } else if (hit.flyer) this.audio.play('shield', 0.32);
       if (hit.beacon) {
         if (hit.distance > 11.5) this.tell('Aproxime-se do relé para energizá-lo.');
         else {
@@ -274,11 +303,12 @@ export class Mission {
         }
       }
     }
-    return !!hit.robot || !!hit.beacon;
+    return !!hit.robot || !!hit.beacon || hit.flyer?.phase === 'turn';
   }
   step(dt: number, player: Player) {
     this.immunity = Math.max(0, this.immunity - dt);
     for (const bot of this.bots) this.stepBot(bot, player, dt);
+    this.flyer?.step(dt, player, direction => this.hitPilot(player, direction));
   }
   private beam(start: T.Vector3, end: T.Vector3) {
     const material = new T.MeshBasicMaterial({
@@ -319,6 +349,7 @@ export class Mission {
   frame(time: number, dt: number) {
     this.cooldown = Math.max(0, this.cooldown - dt);
     if (this.objectives.visible) {
+      this.flyer?.art.animate(time, this.flyer.phase);
       this.bots.forEach((b, i) => b.art.animate(time + 1.4 * i, b.stun > 0));
       this.beacons.forEach((b) => b.art.animate(time, b.on));
     }

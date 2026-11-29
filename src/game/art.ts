@@ -1,4 +1,5 @@
 import * as T from 'three';
+import type { AirPhase } from './air-sentinel';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const palette = {
@@ -317,6 +318,47 @@ export function drone() {
       chassis.rotation.z = stun ? 0.19 : Math.sin(3 * t) * 0.035;
       fins.forEach((f, i) => {
         f.rotation.y = t * (stun ? 1 : 20) * (i ? -1 : 1);
+      });
+    },
+  };
+}
+export function airborneModel() {
+  const root = new T.Group();
+  root.name = 'Sentinela de rasante';
+  const shell = pivot(root, 0, 0, 0);
+  const light = material(0xffab43, 1.2);
+  rounded(shell, m.dark, 0, 0, 0, 0.42, 0.21, 0.62, 0.09);
+  const core = shape(shell, ballGeo, light, 0, 0.1, 0, 0.16, 0.14, 0.19);
+  const wings = [-1, 1].map((side) => {
+    const wing = pivot(shell, side * 0.12, 0.1, 0);
+    const blade = rounded(wing, m.robot, side * 0.16, 0, -0.05, 0.42, 0.1, 0.28, 0.045);
+    blade.rotation.y = side * 0.44;
+    rounded(wing, light, side * 0.28, 0, -0.13, 0.1, 0.07, 0.15, 0.027);
+    return wing;
+  });
+  rounded(shell, light, 0, -0.015, 0.3, 0.27, 0.065, 0.045, 0.02);
+  return {
+    root,
+    animate(t: number, phase: AirPhase) {
+      const open = phase === 'turn',
+        warning = phase === 'warning',
+        off = phase === 'stunned';
+      const color = off ? 0x597574 : open ? 0x72ffde : warning ? 0xff4934 : 0xffac43;
+      light.color.setHex(color);
+      light.emissive.setHex(color);
+      light.emissiveIntensity = warning
+        ? 1.5 + 1.1 * Math.sin(t * 24)
+        : off
+          ? 0.12
+          : open
+            ? 2
+            : 0.7;
+      core.scale.set(open ? 0.22 : 0.13, open ? 0.22 : 0.1, 0.19);
+      shell.position.y = phase === 'patrol' ? Math.sin(t * 3.4) * 0.045 : 0;
+      shell.rotation.x = phase === 'dive' ? 0.18 : off ? -0.25 : 0;
+      shell.rotation.z = open ? 0.34 : off ? -0.43 : 0;
+      wings.forEach((wing, i) => {
+        wing.rotation.z = (i ? 1 : -1) * (open ? 0.83 : warning ? -0.31 : 0.1);
       });
     },
   };

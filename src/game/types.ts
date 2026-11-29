@@ -26,6 +26,7 @@ export interface View {
   target: boolean;
   droneEquipped: boolean;
   flying: boolean;
+  airAlert: 'warning' | 'turn' | null;
   ledge: 'hanging' | 'climbing' | null;
   flightHeight: number;
   flightState: 'thrust' | 'coast' | 'landed';
@@ -58,6 +59,7 @@ export const initialView: View = {
   droneEquipped: true,
   flying: false,
   ledge: null,
+  airAlert: null,
   flightHeight: 0,
   flightState: 'coast',
   hint: '',

@@ -20,7 +20,7 @@ before(async () => {
 });
 after(() => server?.close());
 
-function arena(t, boxes = [[0, -0.2, 0, 24, 0.4, 32]]) {
+function arena(t, boxes = [[0, -0.2, 0, 24, 0.4, 32]], layout = {}) {
   const world = new R.World({ x: 0, y: -24, z: 0 });
   const vertices = [],
     indices = [];
@@ -52,6 +52,7 @@ function arena(t, boxes = [[0, -0.2, 0, 24, 0.4, 32]]) {
       yaw: 0,
       relays: [new T.Vector3(0.8, 0, -6)],
       patrols: [],
+      ...layout,
     },
   };
   const player = new Player(level, scene, audio);
@@ -340,4 +341,108 @@ test('o mesmo vão permite pousar, agarrar ou cair conforme a trajetória do sal
   assert.equal(jump(17, -Infinity), 'pouso');
   assert.equal(jump(1, -Infinity), 'pendurado');
   assert.equal(jump(1, 0.99), 'queda');
+});
+
+const airRoute = [new T.Vector3(-2, 2.35, -3), new T.Vector3(2, 2.35, -3)];
+const ground = [0, -0.2, 0, 24, 0.4, 32];
+function swoopArena(t, boxes = [ground], layout = { airPatrol: airRoute }) {
+  const fixture = arena(t, boxes, layout);
+  const { mission, player } = fixture;
+  player.checkpoint.set(0, 0.024, 1.4);
+  player.reset(true);
+  const step = (input = {}) => {
+    player.step(tick, { moveX: 0, moveZ: 0, ...input });
+    mission.step(tick, player);
+    mission.frame(0, tick);
+  };
+  const until = (phase, limit = 300) => {
+    for (let i = 0; i < limit && mission.flyer?.phase !== phase; i++) step();
+    assert.equal(mission.flyer?.phase, phase);
+  };
+  return { ...fixture, step, until, flyer: mission.flyer };
+}
+
+test('rasante avisa, mantém a trajetória e permite esquivar e contra-atacar na curva', (t) => {
+  const { mission, flyer, player, cues, camera, step, until } = swoopArena(t);
+  const shoot = () => {
+    player.pose(1, tick, 1);
+    camera.position.copy(player.feet).y += 1.55;
+    camera.lookAt(flyer.art.root.position);
+    camera.updateMatrixWorld(true);
+    player.actor.root.updateMatrixWorld(true);
+    mission.aim(camera, player, true);
+  };
+  until('warning');
+  assert.equal(cues.filter(([name]) => name === 'swoopWarning').length, 1);
+  shoot();
+  assert.equal(flyer.phase, 'warning');
+  assert.equal(cues.filter(([name]) => name === 'shield').length, 1);
+  for (let i = 0; i < 14; i++) step({ dash: i === 0, moveX: 1 });
+  assert.equal(flyer.phase, 'warning');
+  until('turn');
+  assert.equal(mission.hearts, 3);
+  shoot();
+  assert.equal(flyer.phase, 'stunned');
+  for (let i = 0; i < 300; i++) step();
+  assert.equal(flyer.phase, 'stunned');
+  until('return');
+  until('patrol');
+  assert.equal(cues.filter(([name]) => name === 'robot').length, 1);
+});
+
+test('um rasante que alcança o piloto tira exatamente um coração e recolhe seu drone', (t) => {
+  const { mission, flyer, player, until, cues } = swoopArena(t);
+  assert.ok(player.scout.launch());
+  until('turn');
+  assert.equal(mission.hearts, 2);
+  assert.equal(player.scout.active, false);
+  assert.equal(cues.filter(([name]) => name === 'hit').length, 1);
+  mission.reset();
+  assert.equal(mission.hearts, 3);
+  assert.equal(flyer.phase, 'patrol');
+  assert.ok(flyer.art.root.position.distanceTo(airRoute[0]) < 0.001);
+  mission.showObjectives(false);
+  assert.equal(flyer.art.root.parent.visible, false);
+  assert.equal(
+    mission.trace(new T.Vector3(-2, 2.35, 2), new T.Vector3(0, 0, -1), 10).flyer,
+    undefined,
+  );
+});
+
+test('a parede impede o alerta e intercepta o pulso antes da sentinela', (t) => {
+  const { mission, flyer, step, cues } = swoopArena(t, [ground, [0, 2, -1, 12, 4, 0.3]]);
+  for (let i = 0; i < 360; i++) step();
+  assert.equal(flyer.phase, 'patrol');
+  assert.ok(!cues.some(([name]) => name === 'swoopWarning'));
+  const eye = new T.Vector3(0, 2, 2);
+  const target = mission.trace(eye, flyer.art.root.position.clone().sub(eye).normalize(), 12);
+  assert.equal(target.flyer, undefined);
+  assert.ok(target.distance < 4);
+});
+
+test('num cenário importado a ronda aérea exige espaço para toda a envergadura', (t) => {
+  const layout = { relays: airRoute.map((p) => p.clone().setY(0)), patrols: [] };
+  const open = swoopArena(t, [ground], layout);
+  assert.ok(open.flyer && Math.abs(open.flyer.art.root.position.y - 2.35) < 0.001);
+  const blocked = swoopArena(t, [ground, [0, 2.35, -2.55, 0.18, 3, 0.12]], layout);
+  assert.equal(blocked.flyer, null);
+});
+
+test('o rasante freia antes de um obstáculo depois da esquiva e refaz o caminho até a ronda', (t) => {
+  const wallZ = 2.55;
+  const { flyer, mission, step, until } = swoopArena(t, [
+    ground,
+    [0, 1.6, wallZ, 14, 3.2, 0.15],
+  ]);
+  until('warning');
+  for (let i = 0; i < 13; i++) step({ moveX: 1, dash: i === 0 });
+  until('turn');
+  assert.ok(flyer.art.root.position.z <= wallZ - 0.075 - 0.55);
+  assert.ok(flyer.art.root.position.z > 1.4);
+  assert.equal(mission.hearts, 3);
+  const atTurn = flyer.art.root.rotation.y;
+  for (let i = 0; i < 50; i++) step();
+  assert.ok(Math.abs(flyer.art.root.rotation.y - atTurn) > 0.8);
+  until('patrol');
+  assert.ok(Math.abs(flyer.art.root.position.z - airRoute[0].z) < 0.01);
 });

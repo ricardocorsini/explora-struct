@@ -1,4 +1,6 @@
 type Cue =
+  | 'shield'
+  | 'swoopWarning'
   | 'grab'
   | 'land'
   | 'jump'
@@ -12,6 +14,8 @@ type Cue =
   | 'launch'
   | 'recall';
 const tones: Record<Cue, [number, number, number, OscillatorType]> = {
+  shield: [750, 340, 0.10, 'square'],
+  swoopWarning: [440, 1050, 0.39, 'triangle'],
   grab: [215, 86, 0.09, 'triangle'],
   land: [125, 43, 0.13, 'triangle'],
   jump: [300, 620, 0.12, 'sine'],

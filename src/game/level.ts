@@ -1,4 +1,5 @@
 import * as T from 'three';
+import type { AirPatrol } from './air-sentinel';
 import type { CutSize } from './types';
 import { makeCut, type CutTarget } from './cutter';
 import { structuralMesh, watchStructure, type StructuralDamage } from './damage';
@@ -22,6 +23,7 @@ export interface Layout {
   yaw: number;
   relays: T.Vector3[];
   patrols: T.Vector3[][];
+  airPatrol?: AirPatrol;
 }
 export interface Level {
   model: T.Group;
@@ -310,6 +312,7 @@ export function buildLevel(
       authoredYaw = 0;
     const relays: T.Vector3[] = [],
       patrols = new Map<number, { order: number; p: T.Vector3 }[]>();
+    const airEnds: T.Vector3[] = [];
     const signs: { pos: T.Vector3; text: string; size: number }[] = [];
     model.traverse((obj) => {
       const d = obj.userData,
@@ -318,6 +321,7 @@ export function buildLevel(
         authoredSpawn = p;
         authoredYaw = Number(d.yaw) || 0;
       }
+      if (d.vaoLivre === 'airPatrol' && (d.ordem === 0 || d.ordem === 1)) airEnds[d.ordem] = p;
       if (d.vaoLivre === 'relay' && relays.length < 12) relays.push(p);
       if (d.vaoLivre === 'patrol' && Number.isInteger(d.rota) && d.rota >= 0 && d.rota < 16) {
         if (!patrols.has(d.rota)) patrols.set(d.rota, []);
@@ -362,11 +366,12 @@ export function buildLevel(
     const start = authoredSpawn && safeFloor(world, authoredSpawn, terrain);
     const spawn = start || autoSpawn(world, terrain, positions, indices, box, query);
     const authored = !!start && relays.length > 0;
-    const layout = previousLayout ??
+    const layout: Layout = previousLayout ??
       (authored
         ? {
             spawn,
             yaw: authoredYaw,
+            airPatrol: airEnds[0] && airEnds[1] ? [airEnds[0], airEnds[1]] : undefined,
             relays,
             patrols: [...patrols.values()].map((list) =>
               list.sort((a, b) => a.order - b.order).map((v) => v.p),

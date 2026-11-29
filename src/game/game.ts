@@ -400,6 +400,7 @@ export class Game {
     this.prior = performance.now();
     this.patch({
       phase: 'playing',
+      airAlert: null,
       ledge: this.player?.ledgeState ?? null,
       flying: this.player?.scout.active ?? false,
       aim: false,
@@ -722,10 +723,12 @@ export class Game {
           : mission.aim(this.camera, player, this.input.fire);
       }
       mission.frame(this.elapsed, dt);
+      const airPhase = game && !mission.complete ? mission.flyer?.phase : null;
       this.patch({
         hearts: mission.hearts,
         complete: mission.count,
         seconds: Math.floor(this.elapsed),
+        airAlert: airPhase === 'warning' || airPhase === 'turn' ? airPhase : null,
         ledge: player.ledgeState,
         aim: !drone.active && player.aiming,
         flightHeight: drone.active ? Math.round(drone.relativeHeight * 10) / 10 : 0,

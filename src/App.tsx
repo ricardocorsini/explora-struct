@@ -125,6 +125,14 @@ function App() {
     lost = v.phase === 'lost',
     won = v.phase === 'won',
     isOverlay = v.phase === 'paused' || won || lost;
+  let airHint = '';
+  if (isPlay && v.airAlert === 'warning') {
+    airHint = 'Rasante! Esquive para o lado.';
+    if (v.ledge) airHint = 'Rasante! Suba ou solte a borda.';
+    if (v.flying) airHint = 'Rasante sobre o piloto!';
+  }
+  if (isPlay && v.airAlert === 'turn' && !v.flying && !v.ledge)
+    airHint = 'Núcleo exposto! Use o emissor de pulso.';
   const openFile = () => fileInput.current?.click();
   const fullscreen = () => {
     try {
@@ -639,10 +647,10 @@ function App() {
           </button>
         </div>
       )}
-      {v.hint && (isPlay || isMenu || v.phase === 'placing') && (
+      {(airHint || v.hint) && (isPlay || isMenu || v.phase === 'placing') && (
         <div className="toast" role="status">
           <span />
-          {v.hint}
+          {airHint || v.hint}
         </div>
       )}
     </main>

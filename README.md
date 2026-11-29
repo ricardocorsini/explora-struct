@@ -37,8 +37,9 @@ Abra **http://127.0.0.1:4173** em um navegador desktop com WebGL 2 e aceleraçã
 
 ## Primeira partida
 
-- **Desafio**. Ative os três relés âmbar com o emissor de pulso. Aproxime-se a cerca de 11 m, mire no cristal e dispare. Os relés ativados ficam verdes. Um disparo também desativa temporariamente uma sentinela. Três contatos custam a energia do personagem e o levam ao ponto de retorno.
+- **Desafio**. Ative os três relés âmbar com o emissor de pulso. Aproxime-se a cerca de 11 m, mire no cristal e dispare. Os relés ativados ficam verdes. Um disparo também desativa temporariamente uma sentinela terrestre. Três contatos custam a energia do personagem e o levam ao ponto de retorno.
 - **Percurso**. Saia do cais e procure o primeiro relé perto da escada à esquerda. Suba à galeria. No caminho para o segundo relé há um vão de 1,60 m com as bordas pintadas. Você pode saltar ou contornar pelo fundo da laje. A segunda escada começa no fundo da galeria e sobe até o relé do mirante.
+- **Sentinela de rasante**. No Desafio, uma sentinela alada patrulha o vão pintado da galeria. Quando as luzes piscarem em vermelho e o aviso soar, use o impulso lateral para sair da trajetória. Na curva de retorno, as asas se abrem e o núcleo fica verde-água. Um pulso nessa janela desativa a sentinela por 5,5 segundos. Nos modelos importados, ela aparece quando há espaço de voo entre pontos da missão.
 - **Retorno**. Ativar um relé estando sobre um piso livre atualiza seu ponto de retorno. Se cair da estrutura, você volta a esse ponto e mantém os relés ativados.
 - **Passeio**. Percorra a mesma estrutura com a movimentação completa, sem sentinelas ou objetivos. Use o alfinete ao lado de **Cenário atual** para escolher outra laje como ponto de partida.
 
