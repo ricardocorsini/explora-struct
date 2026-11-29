@@ -51,6 +51,27 @@ export class InspectionCamera {
     };
   }
 
+  restore(state: InspectionCameraState) {
+    if (!this.controls || !Object.hasOwn(inspectionPresets, state.preset)) return;
+    this.frameBounds.min.fromArray(state.frame.min);
+    this.frameBounds.max.fromArray(state.frame.max);
+    // Recria o controle para descartar qualquer gesto em andamento e recuperar o tipo de projeção.
+    this.applyPreset(state.preset);
+    const camera = this.camera, controls = this.controls!;
+    controls.target.fromArray(state.target);
+    camera.position.fromArray(state.position);
+    camera.zoom = state.zoom;
+    const back = this.direction();
+    const frame = this.measure(back, this.aspect);
+    if (camera instanceof T.PerspectiveCamera && this.aspect !== state.aspect) {
+      const factor = frame.distance / this.measure(back, state.aspect).distance;
+      camera.position.sub(controls.target).multiplyScalar(factor).add(controls.target);
+    }
+    this.project(frame);
+    camera.updateProjectionMatrix();
+    controls.update();
+  }
+
   open(bounds: T.Box3) {
     this.modelBounds.copy(bounds);
     this.modelSpan = Math.max(0.01, bounds.getSize(new T.Vector3()).length());

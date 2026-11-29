@@ -67,6 +67,8 @@ Abra ou recolha o **Minimapa** pelo botão ou pela tecla **M**. Em **Inspecionar
 
 No **Pavilhão de Concreto**, escolha **Galeria** no minimapa, enquadre a planta e marque um ponto na laje superior. O teste de navegação também usa uma cópia do IFC com a escada desobstruída para verificar a troca de **Térreo** para **Galeria** enquanto o piloto caminha, sem reiniciar a partida.
 
+Em **Vistas salvas → Nova vista**, dê um nome ao enquadramento atual. A vista conserva a câmera, o plano de corte, as peças ocultas ou isoladas, os filtros IFC e o estilo visual. Para incluir um apontamento, selecione uma peça IFC para vinculá-lo pelo GlobalId ou use **Marcar ponto 3D** na superfície visível. Clique no nome de uma vista para restaurá-la e encontrar a marca do apontamento. As vistas ficam neste navegador ou aplicativo. Renomear o arquivo mantém a lista, enquanto outro conteúdo ou outra escala física usa uma lista própria.
+
 Para experimentar, importe `public/modelos/pavilhao-de-concreto.ifc` e selecione uma viga e um pilar próximos. Depois importe `public/modelos/estacao-mare.glb` (gerado por `npm run modelo`) e selecione uma malha. Saia com **Voltar ao personagem/drone** ou, sem peça selecionada, com **Esc**. A exploração retoma do mesmo ponto, sem recarregar o cenário.
 
 ### Recorde do Desafio

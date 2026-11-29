@@ -189,6 +189,9 @@ const mapLevel = (page) => minimap(page).getByLabel('Pavimento do minimapa', { e
 const mapMarker = (page) => minimap(page).locator('.minimap-track');
 const mapPick = (page) => button(minimap(page), 'Marcar ponto de partida na planta');
 const mapWalk = (page) => button(minimap(page), 'Começar passeio aqui');
+const viewsPanel = (page) => page.getByRole('complementary', { name: 'Vistas salvas', exact: true });
+const openSaved = (page, name) => button(viewsPanel(page), 'Restaurar vista ' + name);
+const viewNote = (page) => viewsPanel(page).getByRole('region', { name: 'Apontamento da vista' });
 const paint = (page) => page.evaluate(() => new Promise((resolve) =>
   requestAnimationFrame(() => requestAnimationFrame(resolve))));
 async function selectAt(page, x, y) {
@@ -206,6 +209,14 @@ async function moveCutTo(slider, ratio) {
 async function canvasImage(page) {
   await paint(page);
   return inspectionCanvas(page).screenshot();
+}
+async function saveNamedView(page, name, annotation) {
+  const panel = viewsPanel(page);
+  await button(panel, 'Nova vista').click();
+  await panel.getByLabel('Nome da vista', { exact: true }).fill(name);
+  if (annotation) await panel.getByLabel('Apontamento opcional').fill(annotation);
+  await button(panel, 'Salvar vista').click();
+  await openSaved(page, name).waitFor();
 }
 async function orthoCoords(page, width, height) {
   await paint(page);
@@ -592,6 +603,122 @@ test('o minimapa do GLB mostra o contorno geral e as alturas do modelo e do pilo
   assert.match(await reading.textContent(), /Piloto\s*0,\d{2} m/);
   const { spawn } = (await entries(page, 'minimap-spawn')).at(-1).detail;
   assert.ok(Math.abs(spawn[0] - 2.6) < .12 && Math.abs(spawn[1] - .222) < .02);
+  assert.deepEqual(errors, []);
+});
+
+test('as vistas do Térreo e da Galeria voltam com câmera, corte, máscara e apontamentos após renomear o IFC', async (t) => {
+  const { page, errors } = await openPage(t);
+  await importFile(page, pavilion);
+  await firstInspection(page);
+  await button(page, 'Vistas salvas').click();
+  await button(page, 'Pavimentos IFC').click();
+  await ifcFloor(page).selectOption({ label: 'Térreo' });
+  await button(page, 'Planta').click();
+  await button(page, 'Horizontal').click();
+  await moveCutTo(cutSlider(page), 0.36);
+  await ifcSearch(page).fill('P01');
+  const column = ifcBrowser(page).getByRole('button', { name: /^P01\b/ });
+  await column.click();
+  await button(pieceCard(page), 'Ocultar peça').click();
+  await ifcSearch(page).fill('Laje do térreo');
+  await ifcBrowser(page).getByRole('button', { name: /Laje do térreo/ }).click();
+  await expectPiece(page, 'Laje do térreo');
+  const lowerCut = await cutSlider(page).getAttribute('aria-valuetext');
+  await saveNamedView(page, 'Térreo · visita', 'Verificar a laje de partida.');
+  await viewNote(page).getByText('Verificar a laje de partida.', { exact: true }).waitFor();
+  await viewNote(page).getByText('GlobalId', { exact: false }).waitFor();
+  await button(page, 'Limpar seleção').click();
+  await page.getByRole('button', { name: /^Pavimentos IFC/ }).click();
+  const lower = await canvasImage(page);
+
+  await page.getByRole('button', { name: /^Pavimentos IFC/ }).click();
+  await ifcFloor(page).selectOption({ label: 'Galeria' });
+  await ifcCategory(page).selectOption('IfcSlab');
+  await page.getByRole('button', { name: /^Pavimentos IFC/ }).click();
+  await button(page, 'Restaurar visibilidade').click();
+  await button(page, 'Isométrica').click();
+  await button(page, 'Vertical Z').click();
+  await moveCutTo(cutSlider(page), 0.29);
+  await button(page, 'Inverter lado').click();
+  await button(page, 'Enquadrar modelo').click();
+  await button(page, 'Arestas').click();
+  const upperCut = await cutSlider(page).getAttribute('aria-valuetext');
+  await button(viewsPanel(page), 'Nova vista').click();
+  await viewsPanel(page).getByLabel('Nome da vista', { exact: true }).fill('Galeria · inicial');
+  await viewsPanel(page).getByLabel('Apontamento opcional').fill('Conferir a borda da galeria.');
+  await button(viewsPanel(page), 'Marcar ponto 3D').click();
+  await selectAt(page, .51, .5);
+  await viewsPanel(page).getByText('Ponto 3D marcado.', { exact: true }).waitFor();
+  await button(viewsPanel(page), 'Salvar vista').click();
+  await button(viewsPanel(page), 'Renomear vista Galeria · inicial').click();
+  await viewsPanel(page).getByLabel('Novo nome da vista').fill('Galeria · revisão');
+  await button(viewsPanel(page), 'Confirmar nome').click();
+  const upper = await canvasImage(page);
+  assert.ok(!upper.equals(lower));
+
+  await page.reload();
+  await button(page, 'Jogar').waitFor();
+  await importFile(page, { name: 'pavilhao-renomeado.ifc', mimeType: 'application/x-step', buffer: readFileSync(pavilion) });
+  await firstInspection(page);
+  await button(page, 'Vistas salvas').click();
+  await openSaved(page, 'Térreo · visita').click();
+  assert.equal(await button(page, 'Planta').getAttribute('aria-pressed'), 'true');
+  assert.equal(await cutSlider(page).getAttribute('aria-valuetext'), lowerCut);
+  await page.getByText('Há peças ocultas', { exact: true }).waitFor();
+  await page.locator('.inspection-note-marker[data-anchor="ifc"]').waitFor();
+  assert.ok(lower.equals(await canvasImage(page)), 'a imagem do pavimento inferior é recomposta no mesmo enquadramento');
+  await button(viewNote(page), 'Selecionar peça anotada').click();
+  await expectPiece(page, 'Laje do térreo');
+  await page.getByRole('button', { name: /^Pavimentos IFC/ }).click();
+  assert.equal(await ifcFloor(page).inputValue(), '22');
+  await ifcSearch(page).fill('P01');
+  await column.click();
+  await ifcBrowser(page).getByText(/A peça está oculta/).waitFor();
+  await page.getByRole('button', { name: /^Pavimentos IFC/ }).click();
+
+  await openSaved(page, 'Galeria · revisão').click();
+  assert.equal(await button(page, 'Isométrica').getAttribute('aria-pressed'), 'true');
+  assert.equal(await cutSlider(page).getAttribute('aria-valuetext'), upperCut);
+  assert.equal(await button(page, 'Arestas').getAttribute('aria-pressed'), 'true');
+  await viewNote(page).getByText('Conferir a borda da galeria.', { exact: true }).waitFor();
+  await viewNote(page).getByText(/^Ponto 3D/).waitFor();
+  await page.locator('.inspection-note-marker[data-anchor="point"]').waitFor();
+  assert.ok(upper.equals(await canvasImage(page)), 'a imagem da Galeria também recupera câmera, corte e filtros');
+  await button(viewsPanel(page), 'Excluir vista Galeria · revisão').click();
+  await openSaved(page, 'Galeria · revisão').waitFor({ state: 'detached' });
+  await page.locator('.inspection-note-marker').waitFor({ state: 'hidden' });
+  assert.deepEqual(errors, []);
+});
+
+test('vistas salvas separam outro conteúdo com o mesmo nome e outras escalas efetivas', async (t) => {
+  const { page, errors } = await openPage(t);
+  const name = 'modelo-inspecao.ifc', bytes = readFileSync(pavilion);
+  const data = (buffer) => ({ name, mimeType: 'application/x-step', buffer });
+  await importFile(page, data(bytes));
+  await firstInspection(page);
+  await button(page, 'Vistas salvas').click();
+  await saveNamedView(page, 'Escala declarada');
+  const setScale = async (unit) => {
+    await button(page, 'Ajustar unidade').click();
+    await button(page, unit).click();
+    await button(page, 'Aplicar unidade').click();
+    await inspectionCanvas(page).waitFor();
+    if (!await viewsPanel(page).isVisible()) await button(page, 'Vistas salvas').click();
+  };
+  await setScale('Milímetros (mm)');
+  await openSaved(page, 'Escala declarada').waitFor();
+  await setScale('Centímetros (cm)');
+  await viewsPanel(page).getByText('Nenhuma vista salva para este conteúdo e escala.').waitFor();
+  await saveNamedView(page, 'Escala em cm');
+  await setScale('Milímetros (mm)');
+  await openSaved(page, 'Escala declarada').waitFor();
+  assert.equal(await openSaved(page, 'Escala em cm').count(), 0);
+  const other = Buffer.from(bytes.toString('utf8').replace("'Galeria'", "'Outro pavimento'"));
+  assert.ok(!other.equals(bytes));
+  await importFile(page, data(other));
+  await firstInspection(page);
+  await button(page, 'Vistas salvas').click();
+  await viewsPanel(page).getByText('Nenhuma vista salva para este conteúdo e escala.').waitFor();
   assert.deepEqual(errors, []);
 });
 

@@ -4,7 +4,7 @@ import { InspectionAppearance } from './inspection-appearance';
 import { visibleMaterial } from './inspection-edges';
 import { InspectionSnap, type InspectionProjection, type SnapPointer } from './inspection-snap';
 import type { InspectionStyle } from './inspection-styles';
-import { InspectionVisibility, triangleCount, type InspectionKey } from './inspection-visibility';
+import { InspectionVisibility, triangleCount, type InspectionKey, type InspectionVisibilitySnapshot } from './inspection-visibility';
 
 type PieceSlice = { mesh: T.Mesh; first?: number; end?: number; instanceId?: number };
 export type InspectionPiece = { slices: PieceSlice[] } & (
@@ -73,6 +73,12 @@ export class InspectionSelection {
   }
 
   get visibility() { return this.filters.state; }
+  visibilitySnapshot() { return this.filters.snapshot(); }
+  restoreVisibilitySnapshot(state: InspectionVisibilitySnapshot, ids?: ReadonlySet<number>) {
+    this.clear();
+    this.filters.restoreSnapshot(state, ids);
+    this.maskChanged();
+  }
 
   ifcPiece(expressId: number): InspectionPiece | null {
     const slices = this.byElement.get(expressId);
@@ -129,9 +135,13 @@ export class InspectionSelection {
   }
 
   pick(x: number, y: number, camera: InspectionProjection, cut?: T.Plane | null): InspectionPiece | null {
+    return this.pickSurface(x, y, camera, cut)?.piece ?? null;
+  }
+
+  pickSurface(x: number, y: number, camera: InspectionProjection, cut?: T.Plane | null) {
     const meshes = this.meshes();
     camera.updateMatrixWorld();
-    return this.firstSurface(x, y, camera, meshes, cut)?.piece ?? null;
+    return this.firstSurface(x, y, camera, meshes, cut);
   }
 
   snap(pointer: SnapPointer, camera: InspectionProjection, cut?: T.Plane | null) {

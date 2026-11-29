@@ -4,6 +4,13 @@ export type InspectionKey =
   | { format: 'IFC'; expressId: number }
   | { format: 'GLB'; mesh: T.Mesh; instanceId?: number };
 export type InspectionVisibilityState = 'all' | 'hidden' | 'isolated';
+export type StoredInspectionKey =
+  | { format: 'IFC'; expressId: number }
+  | { format: 'GLB'; meshIndex: number; instanceId?: number };
+export interface InspectionVisibilitySnapshot {
+  hidden: StoredInspectionKey[];
+  isolated: StoredInspectionKey | null;
+}
 type DrawGroup = T.BufferGeometry['groups'][number];
 
 export const triangleCount = (mesh: T.Mesh) =>
@@ -42,6 +49,7 @@ export class InspectionVisibility {
   private ifcFilter?: ReadonlySet<number>;
   private readonly undo: (() => void)[] = [];
   private readonly proxies = new Map<T.Mesh, { mesh: T.InstancedMesh; ids: number[] }>();
+  private meshOrder?: T.Mesh[];
 
   constructor(
     private readonly root: T.Object3D,
@@ -76,6 +84,65 @@ export class InspectionVisibility {
   filterIfc(ids?: ReadonlySet<number>) {
     this.ifcFilter = ids;
     this.apply();
+  }
+
+  snapshot(): InspectionVisibilitySnapshot {
+    const hidden: StoredInspectionKey[] = [];
+    if (this.ifcOwners) {
+      for (const expressId of this.hiddenIfc) hidden.push({ format: 'IFC', expressId });
+      return { hidden, isolated: this.isolated?.format === 'IFC' ? { ...this.isolated } : null };
+    }
+    if (!this.hiddenGlb.size && !this.isolated) return { hidden, isolated: null };
+    const meshIndex = new Map(this.orderedMeshes().map((mesh, index) => [mesh, index]));
+    for (const [mesh, ids] of this.hiddenGlb) {
+      const index = meshIndex.get(mesh);
+      if (index === undefined) continue;
+      for (const instanceId of ids) hidden.push({ format: 'GLB', meshIndex: index, instanceId });
+    }
+    const key = this.isolated;
+    const index = key?.format === 'GLB' ? meshIndex.get(key.mesh) : undefined;
+    return { hidden, isolated: key?.format === 'GLB' && index !== undefined
+      ? { format: 'GLB', meshIndex: index, instanceId: key.instanceId } : null };
+  }
+
+  restoreSnapshot(state: InspectionVisibilitySnapshot, ids?: ReadonlySet<number>) {
+    this.hiddenIfc.clear();
+    this.hiddenGlb.clear();
+    this.ifcFilter = ids;
+    const validIfc = new Set<number>();
+    if (state.hidden.length || state.isolated) {
+      for (const owners of this.ifcOwners?.values() ?? [])
+        for (let i = 1; i < owners.length; i += 2) validIfc.add(owners[i]);
+    }
+    const decode = (key: StoredInspectionKey): InspectionKey | undefined => {
+      if (key.format === 'IFC') return validIfc.has(key.expressId) ? key : undefined;
+      if (this.ifcOwners) return undefined;
+      const mesh = this.orderedMeshes()[key.meshIndex];
+      if (!mesh) return undefined;
+      const { instanceId } = key;
+      if (mesh instanceof T.InstancedMesh ? instanceId === undefined || instanceId < 0 || instanceId >= mesh.count
+        : instanceId !== undefined) return undefined;
+      return { format: 'GLB', mesh, instanceId };
+    };
+    for (const stored of state.hidden) {
+      const key = decode(stored);
+      if (key?.format === 'IFC') this.hiddenIfc.add(key.expressId);
+      else if (key) {
+        const hidden = this.hiddenGlb.get(key.mesh) ?? new Set<number | undefined>();
+        hidden.add(key.instanceId);
+        this.hiddenGlb.set(key.mesh, hidden);
+      }
+    }
+    this.isolated = state.isolated ? decode(state.isolated) : undefined;
+    this.apply();
+  }
+
+  private orderedMeshes() {
+    if (this.meshOrder) return this.meshOrder;
+    const meshes: T.Mesh[] = [];
+    // Usa a hierarquia importada do mesmo arquivo, não UUIDs, nomes ou cópias da inspeção.
+    this.root.traverse((object) => { if (object instanceof T.Mesh) meshes.push(object); });
+    return this.meshOrder = meshes;
   }
 
   restore() {

@@ -194,7 +194,7 @@ function App() {
     won = v.phase === 'won',
     isOverlay = v.phase === 'paused' || won || lost;
   const bestTime = v.record?.at(-1);
-  const inspectionSidebar = v.phase === 'inspecting' && (v.minimap.open || v.inspectionPiece || v.inspectionIfcOpen ||
+  const inspectionSidebar = v.phase === 'inspecting' && (v.inspectionViews.open || v.minimap.open || v.inspectionPiece || v.inspectionIfcOpen ||
     v.inspectionMeasure.active || v.inspectionMeasure.results.length > 0);
   let airHint = '';
   if (isPlay && v.airAlert === 'warning') {

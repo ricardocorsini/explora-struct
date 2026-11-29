@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
-import { ArrowLeft, BoxSelect, ChevronLeft, ChevronRight, Crosshair, Eye, EyeOff, Focus, FolderOpen, Layers, LoaderCircle, Map, MapPin, Ruler, ScanLine, X } from 'lucide-react';
+import { ArrowLeft, Bookmark, BoxSelect, ChevronLeft, ChevronRight, Crosshair, Eye, EyeOff, Focus, FolderOpen, Layers, LoaderCircle, Map, MapPin, Ruler, ScanLine, X } from 'lucide-react';
 import { IfcBrowser } from './IfcBrowser';
 import { MeasurementPanel } from './MeasurementPanel';
 import { Minimap } from './Minimap';
+import { SavedViewsPanel } from './SavedViewsPanel';
 import type { Game } from './game/game';
 import { inspectionPresets, type InspectionPreset } from './game/inspection-camera';
 import { sectionAxisLabels, sectionSteps, type SectionAxis } from './game/inspection-section';
@@ -188,6 +189,11 @@ export function InspectionPanel({ game, view, onPick }: { game: Game; view: View
             </div>
           </div>
           <div className="inspection-actions">
+            <button type="button" data-pad aria-expanded={view.inspectionViews.open} disabled={!!view.busy}
+              aria-controls={view.inspectionViews.open ? 'inspection-saved-views' : undefined}
+              onClick={() => game.toggleInspectionViews()}>
+              <Bookmark aria-hidden="true" /> Vistas salvas
+            </button>
             <button type="button" data-pad aria-expanded={view.minimap.open} disabled={!!view.busy}
               aria-controls={view.minimap.open ? 'explora-minimap' : undefined}
               title="Minimapa (M)" onClick={() => game.toggleMinimap()}>
@@ -278,8 +284,9 @@ export function InspectionPanel({ game, view, onPick }: { game: Game; view: View
         <StyleControls game={game} view={view} />
         <SectionControls game={game} view={view} />
       </header>
-      {(ifcIndex || view.inspectionPiece || showMeasure || view.minimap.open) && (
+      {(ifcIndex || view.inspectionPiece || showMeasure || view.minimap.open || view.inspectionViews.open) && (
         <div className="inspection-sidebar">
+          {view.inspectionViews.open && <SavedViewsPanel game={game} view={view.inspectionViews} disabled={!!view.busy} />}
           {view.minimap.open && <Minimap game={game} view={view.minimap} inspect disabled={!!view.busy} />}
           {showMeasure && <MeasurementPanel game={game} state={measure} />}
           {ifcIndex && <IfcBrowser game={game} view={view} index={ifcIndex} />}
@@ -304,7 +311,7 @@ export function InspectionPanel({ game, view, onPick }: { game: Game; view: View
           {measure.active ? 'Toque para marcar · Arraste para mudar a vista · Pinça para zoom' :
             perspective ? 'Toque para selecionar · Arraste para orbitar · Pinça para zoom' : 'Toque para selecionar · Arraste para mover · Pinça para zoom'}
         </span>
-        <span className="inspection-escape"><kbd>Esc</kbd> {measure.active
+        <span className="inspection-escape"><kbd>Esc</kbd> {view.inspectionViews.picking ? 'Cancelar ponto' : measure.active
           ? measure.step === 2 ? 'Cancelar marcação' : 'Sair da medição'
           : view.minimap.open ? 'Recolher minimapa' : view.inspectionPiece ? 'Limpar seleção' : 'Voltar'}</span>
       </footer>
