@@ -697,6 +697,16 @@ kbd {
   transform: rotate(45deg);
   border: 2px solid var(--amber);
 }
+.world-marker.scanned {
+  z-index: 1;
+  color: #dffff5;
+  border-color: #7ee3cd;
+  background: #102d31ef;
+  width: max-content;
+  max-width: min(20rem, 96vw);
+  text-align: center;
+}
+.world-marker.scanned i { border-color: #83eed5; flex-shrink: 0; }
 .place-cross {
   font: 24px monospace;
   text-shadow: 0 1px 3px black;

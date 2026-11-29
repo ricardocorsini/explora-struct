@@ -35,6 +35,13 @@ const up = new T.Vector3(0, 1, 0),
   down = new T.Vector3(0, -1, 0),
   beamGeo = new T.CylinderGeometry(1, 1, 1, 8),
   flashGeo = new T.IcosahedronGeometry(1, 0);
+export const scanRange = 30;
+const scanDuration = 12;
+export function scanElevation(delta: number) {
+  if (Math.abs(delta) < 0.75) return 'à altura do piloto';
+  const metres = Math.abs(delta).toFixed(1).replace('.', ',');
+  return metres + (delta > 0 ? ' m acima do piloto' : ' m abaixo do piloto');
+}
 export class Mission {
   readonly root = new T.Group();
   private objectives = new T.Group();
@@ -46,6 +53,11 @@ export class Mission {
   complete = false;
   private beams: Beam[] = [];
   private cooldown = 0;
+  private markedRelay = -1;
+  private markTime = 0;
+  private waveTime = 0;
+  private readonly wave = new T.Mesh(new T.RingGeometry(0.94, 1, 64),
+    new T.MeshBasicMaterial({ color: 0x8dfff0, side: T.DoubleSide, transparent: true, depthWrite: false }));
   private immunity = 1.7;
   private readonly sphere = new T.Sphere();
   private readonly ray = new T.Ray();
@@ -57,6 +69,9 @@ export class Mission {
     private audio: AudioFX,
     private tell: (s: string) => void,
   ) {
+    this.wave.rotation.x = -Math.PI / 2;
+    this.wave.visible = false;
+    this.objectives.add(this.wave);
     this.root.add(this.objectives);
     const airPatrol = findAirPatrol(level);
     this.flyer = airPatrol ? new AirSentinel(level.terrain, airPatrol, audio) : null;
@@ -86,7 +101,42 @@ export class Mission {
   showObjectives(visible: boolean) {
     this.objectives.visible = visible;
   }
+  nearestRelay(origin: T.Vector3, range = Infinity) {
+    let index = -1, best = range * range;
+    for (const [i, beacon] of this.beacons.entries()) {
+      if (beacon.on) continue;
+      const distance = origin.distanceToSquared(beacon.art.root.position);
+      if (distance <= best) {
+        index = i;
+        best = distance;
+      }
+    }
+    return index;
+  }
+  get scannedRelay() {
+    return this.markTime > 0 && !this.beacons[this.markedRelay]?.on ? this.markedRelay : -1;
+  }
+  scan(origin: T.Vector3) {
+    if (!this.objectives.visible || this.complete) return;
+    this.audio.play('scan');
+    this.wave.position.copy(origin);
+    this.waveTime = 0.65;
+    this.wave.visible = true;
+    this.wave.scale.setScalar(0.5);
+    this.wave.material.opacity = 0.8;
+    const index = this.nearestRelay(origin, scanRange);
+    if (index < 0) {
+      this.tell('Nenhum relé pendente a até ' + scanRange + ' m do drone.');
+      return;
+    }
+    this.markedRelay = index;
+    this.markTime = scanDuration;
+    this.tell('Relé ' + (index + 1) + ' marcado por ' + scanDuration + ' s.');
+  }
   reset() {
+    this.markedRelay = -1;
+    this.markTime = this.waveTime = 0;
+    this.wave.visible = false;
     this.count = 0;
     this.hearts = 3;
     this.complete = false;
@@ -306,6 +356,14 @@ export class Mission {
     return !!hit.robot || !!hit.beacon || hit.flyer?.phase === 'turn';
   }
   step(dt: number, player: Player) {
+    this.markTime = Math.max(0, this.markTime - dt);
+    if (this.waveTime > 0) {
+      this.waveTime = Math.max(0, this.waveTime - dt);
+      const fraction = this.waveTime / 0.65;
+      this.wave.scale.setScalar(0.5 + 4 * (1 - fraction));
+      this.wave.material.opacity = fraction * 0.8;
+      this.wave.visible = this.waveTime > 0;
+    }
     this.immunity = Math.max(0, this.immunity - dt);
     for (const bot of this.bots) this.stepBot(bot, player, dt);
     this.flyer?.step(dt, player, direction => this.hitPilot(player, direction));

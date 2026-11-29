@@ -493,3 +493,45 @@ test('os acabamentos acompanham a transparência da câmera após trocar de pers
     player.actor.setOpacity(1);
   }
 });
+
+test('scanner marca o relé próximo do drone, mantém o alvo ao recolher e expira no tempo de jogo', t => {
+  const relays = [new T.Vector3(0, 0, 5), new T.Vector3(0, 4.2, -5)];
+  const { player, mission, cues } = arena(t, undefined, { relays });
+  assert.ok(player.scout.launch());
+  mission.scan(relays[1].clone().add(new T.Vector3(0, 2, 0)));
+  player.scout.recall();
+  assert.equal(mission.nearestRelay(player.feet), 0);
+  assert.equal(mission.scannedRelay, 1);
+  mission.frame(60, 0.1);
+  assert.equal(mission.scannedRelay, 1);
+  for (let i = 0; i < 719; i++) mission.step(tick, player);
+  assert.equal(mission.scannedRelay, 1);
+  mission.step(tick, player);
+  mission.step(tick, player);
+  assert.equal(mission.scannedRelay, -1);
+  assert.equal(cues.filter(([cue]) => cue === 'scan').length, 1);
+});
+
+test('scanner respeita alcance em metros, ativação, reinício e modo Passeio', t => {
+  const origin = new T.Vector3();
+  const { mission } = arena(t, undefined, { relays: [new T.Vector3(0, 30, 0), new T.Vector3(31, 0, 0)] });
+  mission.scan(origin);
+  assert.equal(mission.scannedRelay, 0);
+  mission.beacons[0].on = true;
+  mission.scan(origin);
+  assert.equal(mission.scannedRelay, -1);
+  mission.scan(new T.Vector3(1, 0, 0));
+  assert.equal(mission.scannedRelay, 1);
+  mission.reset();
+  mission.showObjectives(false);
+  mission.scan(origin);
+  assert.equal(mission.scannedRelay, -1);
+  assert.equal(mission.wave.visible, false);
+});
+
+test('scanner informa altura relativa ao piloto e tolera pequenas diferenças de piso', async () => {
+  const { scanElevation } = await server.ssrLoadModule('/src/game/mission.ts');
+  assert.equal(scanElevation(4.24), '4,2 m acima do piloto');
+  assert.equal(scanElevation(-3.2), '3,2 m abaixo do piloto');
+  assert.equal(scanElevation(-0.12), 'à altura do piloto');
+});

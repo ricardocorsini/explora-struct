@@ -5,7 +5,7 @@ import { Scenery } from './scenery';
 import { Input } from './input';
 import { cutRadii, findCutTarget, largeCharges, previewRing } from './cutter';
 import { Player } from './player';
-import { Mission } from './mission';
+import { Mission, scanElevation } from './mission';
 import { AudioFX } from './audio';
 import { buildLevel, initEngines, FIXED, safeFloor, setLevelSpawn, type Level } from './level';
 import { prepareModel, disposeDecoders, type PreparedModel } from '../import/model';
@@ -607,31 +607,44 @@ export class Game {
       el.hidden = true;
       return;
     }
-    const candidates = this.mission.beacons.filter((b) => !b.on);
-    if (!candidates.length) {
+    const pos = this.player.scout.active ? this.player.scout.position : this.player.feet;
+    const scanned = this.mission.scannedRelay;
+    const index = scanned >= 0 ? scanned : this.mission.nearestRelay(pos);
+    if (index < 0) {
       el.hidden = true;
       return;
     }
-    const pos = this.player.scout.active ? this.player.scout.position : this.player.feet;
-    const next = candidates.reduce((a, b) =>
-      a.art.root.position.distanceToSquared(pos) < b.art.root.position.distanceToSquared(pos)
-        ? a
-        : b,
-    );
-    const dist = pos.distanceTo(next.art.root.position);
-    this.markerPoint.copy(next.art.root.position);
-    this.markerPoint.y += 2.12;
-    this.markerPoint.project(this.camera);
-    const p = this.markerPoint;
-    if (p.z > 1 || p.z < -1 || Math.abs(p.x) > 0.95 || Math.abs(p.y) > 0.88) {
+    const location = this.mission.beacons[index].art.root.position;
+    const distance = Math.round(pos.distanceTo(location)) + ' m';
+    const p = this.markerPoint.copy(location);
+    p.y += 2.12;
+    p.applyMatrix4(this.camera.matrixWorldInverse);
+    const behind = p.z >= -this.camera.near;
+    const side = p.x < 0 ? 'esquerda' : 'direita';
+    p.applyMatrix4(this.camera.projectionMatrix);
+    const outside = behind || p.z > 1 || Math.abs(p.x) > 0.95 || Math.abs(p.y) > 0.88;
+    if (outside && scanned < 0) {
       el.hidden = true;
       return;
     }
     el.hidden = false;
-    el.style.left = 50 + p.x * 50 + '%';
-    el.style.top = 50 - p.y * 50 + '%';
+    el.classList.toggle('scanned', scanned >= 0);
+    let text = distance;
+    if (scanned >= 0) {
+      let direction = '';
+      if (outside) {
+        if (behind) direction = ' · atrás';
+        else if (Math.abs(p.x) > 0.95) direction = ' · ' + side;
+        else direction = p.y > 0 ? ' · olhe para cima' : ' · olhe para baixo';
+      }
+      text = 'Relé ' + (index + 1) + ' · ' + distance + ' · ' +
+        scanElevation(location.y - this.player.feet.y) + direction;
+    }
+    const x = outside ? 50 : 50 + p.x * 50;
+    // Mantém a legenda inteira dentro da tela quando o alvo se aproxima da borda.
+    el.style.left = scanned >= 0 ? 'clamp(min(10rem, 48%), ' + x + '%, max(52%, calc(100% - 10rem)))' : x + '%';
+    el.style.top = (outside ? 27 : 50 - p.y * 50) + '%';
     const span = el.lastElementChild!;
-    const text = Math.round(dist) + ' m';
     if (span.textContent !== text) span.textContent = text;
   }
   private cancelCut() {
@@ -718,6 +731,10 @@ export class Game {
         player.setSight(null);
         player.armed = true;
         this.patch({ tool: selection });
+      }
+      if (drone.active && this.input.dash) {
+        this.input.dash = false;
+        if (this.view.mode === 'game') mission.scan(drone.position);
       }
       if (drone.active) drone.look(this.input);
       else player.look(this.input, dt);

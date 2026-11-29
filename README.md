@@ -64,6 +64,7 @@ O dano pode chegar a **60%** em ambos os modos. Acima desse valor, o cronômetro
 | Subir quando pendurado na borda | Apertar Espaço de novo | Apertar ✕ de novo |
 | Soltar a borda | Mover para longe da laje | Analógico para longe da laje |
 | Dar impulso na direção do movimento | E + WASD | □ + analógico esquerdo |
+| Escanear relé em voo (Desafio) | E | □ |
 | Pilotar ou recolher o drone | V | △ (Y no Xbox) |
 | Acionar o propulsor do drone | Segurar Espaço | Segurar ✕ ou R1 (A ou RB no Xbox) |
 | Mirar | Segure o botão direito ou Q | Segure L2 |
@@ -93,6 +94,8 @@ Na Estação Maré, experimente o **painel verde à frente do cais**. A pé, equ
 A ferramenta alcança superfícies a até 12 m do personagem e atravessa até 2,5 m da peça atingida. O painel do cais e as lajes da Estação aceitam recortes. No IFC, o jogo identifica paredes e lajes. No GLB, marque a malha sólida (ou seu grupo) com `extras.recortavel: true`. Use uma malha estática fechada com um material por primitiva. O recorte altera a cópia da partida, entra no medidor de dano e permanece ao alternar para o drone. Ao iniciar outra tentativa, a geometria é restaurada.
 
 ### Pilotar o drone
+
+No **Desafio**, pressione **E** ou **□** em voo para escanear o relé pendente mais próximo em um raio de **30 m** do drone. A marca atravessa lajes e paredes e dura **12 segundos de jogo**, inclusive depois de recolher o drone. A distância parte de quem você controla, e o desnível sempre usa o piloto como referência. A marca desaparece ao energizar o relé.
 
 O drone de exploração começa equipado na mochila. A opção **Drone equipado** no menu e **Drone de exploração** na pausa permitem mudar essa escolha. Ela fica salva neste navegador. O equipamento está disponível no **Passeio** e no **Desafio**, tanto na Estação Maré quanto nos seus modelos IFC e GLB.
 

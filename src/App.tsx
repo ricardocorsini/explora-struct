@@ -45,6 +45,7 @@ const controls = [
   ['Soltar a borda', 'Mover para longe da laje', 'Analógico para longe da laje'],
   ['Impulso direcional', 'WASD + E', 'Analógico esquerdo + □'],
   ['Pilotar / recolher drone', 'V', '△'],
+  ['Escanear relé em voo (Desafio)', 'E', '□'],
   ['Propulsor do drone', 'Segurar Espaço', 'Segurar ✕ ou R1'],
   ['Mirar', 'Segurar o botão direito', 'Segurar L2'],
   ['Disparar', 'Clicar ou segurar o esquerdo', 'R2'],
@@ -420,6 +421,7 @@ function App() {
               <kbd>{v.flying ? (v.pad ? 'L3' : 'SHIFT') : v.pad ? '□' : 'E'}</kbd>{' '}
               {v.flying ? 'Acelerar' : 'Impulso'}
             </span>
+            {v.flying && v.mode === 'game' && <span><kbd>{v.pad ? '□' : 'E'}</kbd> Escanear relé</span>}
             {!v.flying && v.tool === 'cutter' ? (
               <>
                 <span><kbd>{v.pad ? 'R2' : 'M1 / F'}</kbd> Toque para drone · segure e solte para personagem</span>
