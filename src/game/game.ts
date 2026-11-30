@@ -3,7 +3,7 @@ import { readAttempts, resolveOutcome, saveAttempt, type Attempt } from './attem
 import { Scenery } from './scenery';
 import { Input, type InspectionPointer } from './input';
 import { cutRadii, findCutTarget, largeCharges, previewRing } from './cutter';
-import type { Player } from './player';
+import type { MovementAction, Player } from './player';
 import type { Mission } from './mission';
 import { AudioFX } from './audio';
 import type { Level } from './level';
@@ -12,6 +12,8 @@ import { prepareModel, disposeDecoders, IfcDetailsReader, type PreparedModel } f
 import { metresPerUnit, modelFormat, type UnitChoice } from '../import/units';
 import { initialView, type ImportAction, type Mode, type View } from './types';
 import { AttemptClock, ChallengeRecords, courseKey } from './records';
+import { advanceTutorial, type TutorialAction } from './tutorial';
+import type { TutorialPier } from './tutorial-pier';
 import { PilotStudio } from './pilot-studio';
 import { readPilot, type PilotId } from './pilots';
 import { avatar, releaseObject } from './art';
@@ -82,6 +84,7 @@ export class Game {
   private records = new ChallengeRecords();
   private recordCourse: string | null = null;
   private attemptActive = false;
+  private tutorialJumped = false;
   private nextDamageCheck = 0;
   private minimapBuild = 0;
   private nextMapSample = 0;
@@ -224,7 +227,7 @@ export class Game {
     this.pending = undefined;
   }
   async open(file?: File) {
-    if (this.disposed || this.preparing) return;
+    if (this.disposed || this.preparing || this.view.tutorial) return;
     const phase = this.view.phase;
     if (phase !== 'import')
       this.returnTo = phase === 'paused' || phase === 'inspecting' ? phase : 'menu';
@@ -436,7 +439,7 @@ export class Game {
     this.mission?.showObjectives(mode === 'game');
   }
   equipDrone() {
-    if (this.view.phase !== 'menu' && this.view.phase !== 'paused') return;
+    if (this.view.tutorial || (this.view.phase !== 'menu' && this.view.phase !== 'paused')) return;
     const equipped = !this.view.droneEquipped;
     this.player?.scout.setEquipped(equipped);
     this.patch({ droneEquipped: equipped, flying: this.player?.scout.active ?? false });
@@ -461,6 +464,7 @@ export class Game {
     this.input.handOver();
     this.audio.play(drone.active ? 'launch' : 'recall');
     this.patch({ flying: drone.active, aim: false, target: false, hint: '' });
+    return drone.active ? 'launched' : 'recalled';
   }
   sound() {
     this.audio.unlock();
@@ -473,26 +477,36 @@ export class Game {
     }
     if (this.audio.enabled) this.audio.play('start');
   }
-  async play(mode: Mode = this.view.mode, storeyId?: number, mapPoint?: MapPoint) {
+  play(mode: Mode = this.view.mode, storeyId?: number, mapPoint?: MapPoint) {
+    return this.prepareActivity(mode, storeyId, mapPoint);
+  }
+  startTutorial() {
+    if (this.view.phase === 'menu' && this.loaded?.asset.original)
+      return this.prepareActivity('tutorial');
+  }
+  private async prepareActivity(activity: Mode | 'tutorial', storeyId?: number, mapPoint?: MapPoint) {
     const phase = this.view.phase;
+    const tutorial = activity === 'tutorial';
+    const mode = tutorial ? this.view.mode : activity;
     const targeted = storeyId !== undefined || mapPoint !== undefined;
     const direct = phase === 'inspecting' && (this.view.inspectionEntry === 'model' || targeted);
     const scene = this.loaded;
-    if (!scene || this.preparing || (!direct && phase !== 'menu' && phase !== 'won' && phase !== 'lost')) return;
+    if (!scene || this.preparing || this.view.tutorial || (!direct && phase !== 'menu' && phase !== 'won' && phase !== 'lost')) return;
     this.audio.unlock();
-    const reuse = this.level && !this.level.hasCuts && this.level.measureDamage().removedVolume === 0
+    const reuse = !tutorial && this.level && !this.level.hasCuts && this.level.measureDamage().removedVolume === 0
       ? this.level : undefined;
     if (reuse && !targeted) {
       this.enterMode(mode);
       return;
     }
-    const previousLayout = targeted ? undefined : this.level?.layout;
-    const restoring = !reuse && (scene.hasGameplayCuts || !!this.level);
+    const previousLayout = targeted || tutorial ? undefined : this.level?.layout;
+    const retainedSpawn = tutorial ? this.preferredSpawn ?? this.level?.layout.spawn.clone() : undefined;
+    const restoring = !reuse && (scene.hasGameplayCuts || (!tutorial && !!this.level));
     const request = new AbortController();
     this.preparing = request;
     this.patch({
       phase: direct ? 'inspecting' : 'loading',
-      busy: reuse ? 'Validando o ponto de partida…' :
+      busy: tutorial ? 'Montando o treino do cais…' : reuse ? 'Validando o ponto de partida…' :
         restoring ? 'Restaurando a estrutura…' : 'Preparando colisões e caminhos…',
       error: '',
     });
@@ -527,12 +541,12 @@ export class Game {
         }
         this.patch({ busy: 'Preparando colisões e caminhos…' });
       }
-      performance.mark('explorastruct:physics-preparation-start', { detail: { mode, metres: scene.metres } });
+      performance.mark('explorastruct:physics-preparation-start', { detail: { mode: activity, metres: scene.metres } });
       const runtime = this.runtime ??= await import('./play-runtime');
       await runtime.initEngines();
       if (request.signal.aborted) return;
       const build = () => runtime.buildLevel(replacement ?? scene, {
-        previousLayout, storeyId, mapPoint, preferredSpawn: targeted ? undefined : this.preferredSpawn,
+        tutorial, previousLayout, storeyId, mapPoint, preferredSpawn: targeted || tutorial ? undefined : this.preferredSpawn,
       });
       const level = !replacement && this.inspectionSelection
         ? this.inspectionSelection.withUnfilteredModel(build)
@@ -558,16 +572,21 @@ export class Game {
         this.stage.scene.add(replacement.root);
         this.stage.fit(replacement.box, replacement.asset.original);
         replacement = undefined;
-        if (openMap) this.patchMinimap({ open: true });
-      }
+        if (openMap && !tutorial) this.patchMinimap({ open: true });
+      } else if (tutorial) this.releaseLevel();
       this.level = level;
       this.player = player;
       this.mission = mission;
-      this.preferredSpawn = undefined;
+      this.preferredSpawn = retainedSpawn;
       this.stage.scene.add(player.actor.root, mission.root);
       performance.mark('explorastruct:physics-ready', {
         detail: { metres: scene.metres, spawn: level.layout.spawn.toArray() },
       });
+      if (tutorial) {
+        this.resetMinimap();
+        this.resetTutorial();
+        return;
+      }
       this.markTargetSpawn(level.layout.spawn, storeyId, mapPoint);
       this.patch({ phase, busy: '', gameReady: true, total: mission.beacons.length, record: this.courseRecord() });
       if (direct && !this.inspectionSelection && mode === 'game' && !mission.beacons.length)
@@ -633,6 +652,60 @@ export class Game {
     this.audio.play('start');
     if (this.view.mode === 'game') this.hint('Mire e dispare nos relés âmbar.');
   }
+  restartTutorial() {
+    if (this.view.tutorial && (this.view.phase === 'paused' || this.view.phase === 'tutorial-complete'))
+      this.resetTutorial();
+  }
+  private resetTutorial() {
+    if (!this.level?.practice || !this.player || !this.mission) return;
+    this.cancelCut();
+    this.tutorialJumped = false;
+    this.elapsed = this.winAt = 0;
+    this.runClock.reset();
+    this.mission.reset();
+    this.mission.showObjectives(false);
+    this.player.armed = false;
+    this.player.scout.setEquipped(true);
+    this.player.checkpoint.copy(this.level.layout.spawn);
+    this.player.reset(true);
+    this.patch({
+      tutorial: 'jump', tutorialPad: this.input.padActive, tool: null,
+      hearts: 3, complete: 0, time: 0, splits: [], flying: false, flightState: 'coast',
+      busy: '', hint: '', error: '',
+    });
+    this.enter();
+    this.audio.play('start');
+  }
+  private tutorialMovement(pier: TutorialPier, player: Player, action?: MovementAction) {
+    if (this.view.tutorial === 'jump') {
+      if (action === 'jumped' && pier.onDeparture(player.previous)) this.tutorialJumped = true;
+      if (this.tutorialJumped && player.grounded && pier.onLanding(player.feet)) {
+        player.checkpoint.copy(pier.afterJump);
+        this.advanceTutorial('crossed');
+      }
+    } else if (action === 'grabbed' && pier.atLedge(player.feet)) this.advanceTutorial('grabbed');
+    else if (action === 'released') this.advanceTutorial('released');
+    else if (action === 'climbed' && this.view.tutorial === 'climb') {
+      player.checkpoint.copy(pier.afterClimb);
+      this.advanceTutorial('climbed');
+    }
+  }
+  private advanceTutorial(action: TutorialAction) {
+    const step = this.view.tutorial;
+    if (!step) return;
+    const tutorial = advanceTutorial(step, action);
+    if (step === tutorial) return;
+    this.patch({ tutorial });
+    if (tutorial === 'relay') {
+      this.mission?.showObjectives(true);
+      this.player!.armed = true;
+      this.patch({ tool: 'pulse' });
+    } else if (tutorial === 'complete') {
+      this.patch({ phase: 'tutorial-complete', hint: '', aim: false, target: false });
+      this.releaseControls();
+      this.audio.play('win');
+    }
+  }
   private enter() {
     this.input.clear();
     this.debt = 0;
@@ -655,12 +728,12 @@ export class Game {
       this.player.look(this.input, 1);
       this.player.frame(this.camera, 1, 1, 0);
     }
-    if (!this.mission?.complete) this.runClock.resume();
+    if (this.attemptActive && !this.mission?.complete) this.runClock.resume();
   }
   pause() {
     if (this.view.phase !== 'playing') return;
     this.runClock.stop();
-    if (this.checkResult(this.view.mode === 'game' && !!this.mission?.complete)) return;
+    if (!this.view.tutorial && this.checkResult(this.view.mode === 'game' && !!this.mission?.complete)) return;
     this.patch({ phase: 'paused', time: this.runClock.time(), aim: false, target: false });
     this.releaseControls();
   }
@@ -691,7 +764,7 @@ export class Game {
   }
   startInspection() {
     const { phase, mode } = this.view;
-    if (mode !== 'tour' || (phase !== 'playing' && phase !== 'paused') || !this.level)
+    if (this.view.tutorial || mode !== 'tour' || (phase !== 'playing' && phase !== 'paused') || !this.level)
       return false;
     return this.beginInspection('walk');
   }
@@ -1206,7 +1279,7 @@ export class Game {
     this.patch({ minimap: initialMinimap });
   }
   toggleMinimap() {
-    if (!this.loaded || this.view.busy || (this.view.phase !== 'inspecting' && this.view.phase !== 'playing')) return;
+    if (this.view.tutorial || !this.loaded || this.view.busy || (this.view.phase !== 'inspecting' && this.view.phase !== 'playing')) return;
     const open = !this.view.minimap.open;
     this.patchMinimap({ open });
     if (!open) return;
@@ -1322,12 +1395,15 @@ export class Game {
   menu() {
     this.closeInspection();
     this.finishAttempt('interrompida');
+    const fromTutorial = this.view.tutorial !== null;
+    if (fromTutorial) this.releaseLevel();
     this.input.clear();
     this.player?.scout.recall();
     this.audio.thruster(false);
     this.patch({
       phase: 'menu',
-      record: this.courseRecord(),
+      ...(fromTutorial ? { tutorial: null, gameReady: false, total: 0, complete: 0, tool: null, ledge: null } : {}),
+      record: fromTutorial ? this.view.record : this.courseRecord(),
       flying: false,
       aim: false,
       target: false,
@@ -1357,7 +1433,7 @@ export class Game {
       else if (this.view.inspectionPiece) this.clearInspectionSelection();
       else this.leaveInspection();
     }
-    else if (this.view.phase === 'placing' || this.view.phase === 'won' || this.view.phase === 'lost')
+    else if (this.view.phase === 'placing' || this.view.phase === 'won' || this.view.phase === 'lost' || this.view.phase === 'tutorial-complete')
       this.menu();
   }
   pickSpawn() {
@@ -1462,6 +1538,23 @@ export class Game {
   }
   private guide() {
     const el = this.marker;
+    if (this.view.tutorial) {
+      const step = this.view.tutorial;
+      const goal = step !== 'complete' && this.view.phase === 'playing' && this.level?.practice?.goals[step];
+      el.hidden = true;
+      if (!goal) return;
+      const p = this.markerPoint.copy(goal.point).applyMatrix4(this.camera.matrixWorldInverse);
+      if (p.z >= -this.camera.near) return;
+      p.applyMatrix4(this.camera.projectionMatrix);
+      if (p.z > 1 || Math.abs(p.x) > 0.9 || Math.abs(p.y) > 0.88) return;
+      el.classList.remove('scanned');
+      el.style.left = (50 + p.x * 50) + '%';
+      el.style.top = (50 - p.y * 50) + '%';
+      const span = el.lastElementChild!;
+      if (span.textContent !== goal.label) span.textContent = goal.label;
+      el.hidden = false;
+      return;
+    }
     if (
       this.view.phase !== 'playing' ||
       this.view.mode !== 'game' ||
@@ -1615,13 +1708,19 @@ export class Game {
     if (phase === 'playing' && level && player && mission && runtime) {
       const { FIXED } = runtime;
       const drone = player.scout;
+      const practice = level.practice;
+      const game = !practice && this.view.mode === 'game';
+      if (practice) this.patch({ tutorialPad: this.input.padActive });
       if (this.input.toggleDrone) {
         this.input.toggleDrone = false;
-        if (!mission.complete && !player.ledgeState) this.toggleFlight(player);
+        if (!mission.complete && !player.ledgeState && (!practice || this.view.tutorial === 'launch' || this.view.tutorial === 'recall')) {
+          const action = this.toggleFlight(player);
+          if (practice && action) this.advanceTutorial(action);
+        }
       }
       const selection = this.input.selectTool;
       this.input.selectTool = null;
-      if (selection && !drone.active && !player.ledgeState) {
+      if (!practice && selection && !drone.active && !player.ledgeState) {
         this.cancelCut();
         this.input.handOver();
         player.setSight(null);
@@ -1630,29 +1729,34 @@ export class Game {
       }
       if (drone.active && this.input.dash) {
         this.input.dash = false;
-        if (this.view.mode === 'game') mission.scan(drone.position);
+        if (game) mission.scan(drone.position);
       }
       if (drone.active) drone.look(this.input);
       else player.look(this.input, dt);
       this.debt += dt;
-      const game = this.view.mode === 'game';
       const deathY = level.original ? -3.3 : level.box.min.y - 2.2;
       while (this.debt >= FIXED) {
         if (drone.active) drone.step(FIXED, this.input);
         const holding = !!player.ledgeState;
-        player.step(FIXED, drone.active ? undefined : this.input);
+        const action = player.step(FIXED, drone.active ? undefined : this.input);
+        if (practice) this.tutorialMovement(practice, player, action);
         if (game && !mission.complete) mission.step(FIXED, player);
         if (holding !== !!player.ledgeState) {
           this.cancelCut();
           this.input.handOver();
         }
-        if (player.feet.y < deathY) {
+        if (player.feet.y < deathY || practice?.offPier(player.feet)) {
           this.cancelCut();
           this.input.handOver();
           mission.revive(player);
+          if (practice) {
+            this.tutorialJumped = false;
+            this.advanceTutorial('fall');
+          }
           this.hint('De volta ao ponto de retorno.');
         } else if (drone.active && drone.position.y < deathY) {
           drone.recall();
+          if (practice) this.advanceTutorial('drone-lost');
           this.hint('Drone recuperado. Você voltou ao personagem.');
         }
         if (this.view.flying && !drone.active) {
@@ -1695,7 +1799,8 @@ export class Game {
       const lastRelayActivated = objectivesMet && this.winAt === 0;
       if (objectivesMet) this.winAt += dt;
       const victory = objectivesMet && this.winAt > 0.46;
-      if (this.clock >= this.nextDamageCheck || lastRelayActivated || victory) {
+      if (practice && mission.complete) this.advanceTutorial('relay-activated');
+      if (!practice && (this.clock >= this.nextDamageCheck || lastRelayActivated || victory)) {
         this.nextDamageCheck = this.clock + 0.5;
         this.checkResult(victory);
       }

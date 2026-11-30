@@ -45,7 +45,7 @@ const physicsRequest = (path) => /\/assets\/(?:physics|navigation|recast-navigat
 const entries = (page, key) => page.evaluate((name) =>
   performance.getEntriesByName(name).map(({ startTime, duration, detail }) => ({ startTime, duration, detail })),
 prefix + key);
-async function openPage(t) {
+async function openPage(t, prepare) {
   const page = await browser.newPage({ viewport: { width: 1120, height: 720 } });
   t.after(() => page.close());
   page.setDefaultTimeout(25000);
@@ -56,6 +56,7 @@ async function openPage(t) {
     if (message.type() === 'error' && /THREE\.WebGLProgram|Shader Error/i.test(message.text()))
       errors.push(message.text());
   });
+  await prepare?.(page);
   await page.goto(address);
   await button(page, 'Jogar').waitFor();
   return { page, requests, errors };
@@ -813,5 +814,135 @@ test('o IFC permite inspecionar os dois lados do corte horizontal e recuperar a 
   await page.keyboard.press('i');
   await button(page, 'Voltar ao personagem').waitFor();
   assert.equal(await button(page, 'Horizontal').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(errors, []);
+});
+
+const tutorialHud = page => page.getByRole('region', { name: 'Tutorial da Estação Maré' });
+const lesson = (page, name) => tutorialHud(page).getByRole('heading', { name, exact: true });
+const jumpWithKeys = async (page, next) => {
+  await page.keyboard.down('w');
+  await page.keyboard.down('Space');
+  try { await lesson(page, next).waitFor({ timeout: 10000 }); }
+  finally {
+    await page.keyboard.up('w');
+    await page.keyboard.up('Space');
+  }
+};
+const challengeHistory = page => page.evaluate(() => Object.fromEntries(Object.keys(localStorage)
+  .filter(key => key === 'explorastruct.tentativas.v1' || key.startsWith('explorastruct.recorde.v1.'))
+  .map(key => [key, localStorage.getItem(key)])));
+
+test('o tutorial da Estação Maré termina com teclado e mouse, sem gravar uma tentativa', async t => {
+  const { page, errors } = await openPage(t);
+  const before = await challengeHistory(page);
+  await button(page, 'Tutorial da Estação Maré').click();
+  await lesson(page, 'Cruze o vão').waitFor();
+  await page.locator('.world-marker:not([hidden])').getByText('Plataforma de chegada').waitFor();
+  assert.equal(await page.locator('.hud-objectives').count(), 0);
+  await jumpWithKeys(page, 'Agarre a borda');
+  await jumpWithKeys(page, 'Suba na laje');
+  await page.keyboard.press('Space');
+  await lesson(page, 'Lance o drone').waitFor();
+  await page.keyboard.press('v');
+  await lesson(page, 'Recolha o drone').waitFor();
+  await page.keyboard.press('v');
+  await lesson(page, 'Ative o relé').waitFor();
+  await page.mouse.down({ button: 'right' });
+  try {
+    await page.locator('.crosshair.aim.target').waitFor();
+    await page.mouse.down({ button: 'left' });
+    try { await page.getByRole('dialog', { name: 'Treino concluído!' }).waitFor(); }
+    finally { await page.mouse.up({ button: 'left' }); }
+  } finally { await page.mouse.up({ button: 'right' }); }
+  assert.deepEqual(await challengeHistory(page), before);
+  await button(page, 'Menu principal').click();
+  await button(page, 'Tutorial da Estação Maré').click();
+  await lesson(page, 'Cruze o vão').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+async function installPad(page) {
+  await page.addInitScript(() => {
+    const pad = { id: 'Controle de teste', index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0],
+      buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
+    Object.defineProperty(navigator, 'getGamepads', { value: () => [pad] });
+    window.setTestPad = (pressed, forward) => {
+      pad.axes[1] = -forward;
+      pad.buttons.forEach((b, i) => { b.pressed = pressed.includes(i); b.value = b.pressed ? 1 : 0; });
+    };
+  });
+}
+async function padState(page, pressed = [], forward = 0) {
+  await page.evaluate(([buttons, strength]) => window.setTestPad(buttons, strength), [pressed, forward]);
+  await paint(page);
+}
+
+test('o tutorial funciona com controle e troca as dicas ao usar o teclado no meio do treino', async t => {
+  const { page, errors } = await openPage(t, installPad);
+  const padPress = async button => { await padState(page, [button]); await padState(page); };
+  const padJump = async next => {
+    await padState(page, [0], 1);
+    try { await lesson(page, next).waitFor({ timeout: 10000 }); }
+    finally { await padState(page); }
+  };
+  await button(page, 'Jogar').focus();
+  await padPress(13);
+  assert.equal(await button(page, 'Tutorial da Estação Maré').evaluate(el => el === document.activeElement), true);
+  await padPress(0);
+  await lesson(page, 'Cruze o vão').waitFor();
+  await tutorialHud(page).getByText('✕ / A', { exact: true }).waitFor();
+  await padJump('Agarre a borda');
+  // V não é uma ação válida nesta etapa, mas troca o dispositivo ativo sem avançar o treino.
+  await page.keyboard.press('v');
+  await tutorialHud(page).getByText('Espaço', { exact: true }).waitFor();
+  await lesson(page, 'Agarre a borda').waitFor();
+  await padJump('Suba na laje');
+  await tutorialHud(page).getByText('✕ / A', { exact: true }).waitFor();
+  await padPress(0);
+  await lesson(page, 'Lance o drone').waitFor();
+  await padPress(3);
+  await lesson(page, 'Recolha o drone').waitFor();
+  await padPress(3);
+  await lesson(page, 'Ative o relé').waitFor();
+  await tutorialHud(page).getByText('R2 / RT', { exact: true }).waitFor();
+  await padState(page, [6]);
+  await page.locator('.crosshair.aim.target').waitFor();
+  await padState(page, [6, 7]);
+  try { await page.getByRole('dialog', { name: 'Treino concluído!' }).waitFor(); }
+  finally { await padState(page); }
+  assert.deepEqual(await challengeHistory(page), {});
+  assert.deepEqual(errors, []);
+});
+
+test('pular ou reiniciar o tutorial não altera a próxima partida do Desafio', async t => {
+  const { page, errors } = await openPage(t);
+  await button(page, 'Passeio').click();
+  await button(page, 'Equipar drone').click();
+  assert.equal(await button(page, 'Equipar drone').getAttribute('aria-pressed'), 'false');
+  await button(page, 'Tutorial da Estação Maré').click();
+  await lesson(page, 'Cruze o vão').waitFor();
+  await jumpWithKeys(page, 'Agarre a borda');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Treino em pausa' }).waitFor();
+  await button(page, 'Continuar tutorial').click();
+  await lesson(page, 'Agarre a borda').waitFor();
+  await page.keyboard.press('Escape');
+  await button(page, 'Reiniciar tutorial').click();
+  await lesson(page, 'Cruze o vão').waitFor();
+  await jumpWithKeys(page, 'Agarre a borda');
+  await page.keyboard.press('Escape');
+  await button(page, 'Pular tutorial').click();
+  assert.equal(await button(page, 'Passeio').getAttribute('aria-pressed'), 'true');
+  assert.equal(await button(page, 'Equipar drone').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(await challengeHistory(page), {});
+  await button(page, 'Desafio').click();
+  await button(page, 'Jogar').click();
+  await page.locator('main.playing .hud-top').waitFor();
+  assert.match(await page.locator('.hud-mission').innerText(), /Relés\s+0\s*\/\s*3/);
+  assert.equal(await page.locator('.damage-reading b').innerText(), '0,00%');
+  assert.equal(await page.getByLabel('3 de 3 de energia').count(), 1);
+  const spawn = (await entries(page, 'physics-ready')).at(-1).detail.spawn;
+  assert.ok(Math.abs(spawn[0]) < 0.01 && Math.abs(spawn[2] - 13.7) < 0.01);
+  assert.equal(await tutorialHud(page).count(), 0);
   assert.deepEqual(errors, []);
 });

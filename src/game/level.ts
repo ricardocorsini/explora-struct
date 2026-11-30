@@ -10,6 +10,7 @@ import { releaseObject, sign } from './art';
 import { MAX_TRIANGLES } from '../import/units';
 import type { ModelScene } from './model-scene';
 import type { MapPoint } from './minimap';
+import { makeTutorialPier, type TutorialPier } from './tutorial-pier';
 
 export const RADIUS = 0.3,
   HALF = 0.53,
@@ -40,6 +41,7 @@ export interface Level {
   original: boolean;
   authored: boolean;
   spawnAccepted: boolean;
+  practice?: TutorialPier;
   measureDamage: () => StructuralDamage;
   cuttable: T.Mesh[];
   readonly hasCuts: boolean;
@@ -56,11 +58,11 @@ export function initEngines() {
 function collidable(obj: T.Object3D) {
   return obj instanceof T.Mesh && obj.visible && !obj.userData.decorativo;
 }
-function geometryData(root: T.Object3D, materialOnly = false, allowEmpty = false) {
+function geometryData(root: T.Object3D, materialOnly = false, allowEmpty = false, extra?: T.Object3D) {
   const meshes: T.Mesh[] = [];
   let verts = 0,
     triIndices = 0;
-  root.traverseVisible((obj) => {
+  function gather(obj: T.Object3D) {
     if (!collidable(obj) || (materialOnly && !structuralMesh(obj))) return;
     const mesh = obj as T.Mesh,
       p = mesh.geometry.attributes.position;
@@ -73,7 +75,9 @@ function geometryData(root: T.Object3D, materialOnly = false, allowEmpty = false
     if (triIndices > 3 * MAX_TRIANGLES || verts > 3 * MAX_TRIANGLES)
       throw Error('O modelo excede 400 mil triângulos. Simplifique a malha e exporte novamente.');
     meshes.push(mesh);
-  });
+  }
+  root.traverseVisible(gather);
+  extra?.traverseVisible(gather);
   if (!materialOnly && !allowEmpty && (!verts || !triIndices))
     throw Error('O modelo não contém superfícies triangulares para jogar.');
   const positions = new Float32Array(verts * 3),
@@ -347,10 +351,12 @@ function navigation(positions: Float32Array, indices: Uint32Array, dim: T.Vector
 /** Monta só a partida. O chamador continua dono do modelo visual em caso de erro. */
 export function buildLevel(
   scene: ModelScene,
-  { previousLayout, preferredSpawn, storeyId, mapPoint }:
-    { previousLayout?: Layout; preferredSpawn?: T.Vector3; storeyId?: number; mapPoint?: MapPoint } = {},
+  { previousLayout, preferredSpawn, storeyId, mapPoint, tutorial }:
+    { previousLayout?: Layout; preferredSpawn?: T.Vector3; storeyId?: number; mapPoint?: MapPoint; tutorial?: boolean } = {},
 ): Level {
   const { asset, root: model, placement, box } = scene;
+  if (tutorial && !asset.original) throw Error('O tutorial está disponível na Estação Maré.');
+  const practice = tutorial ? makeTutorialPier() : undefined;
   const dim = box.getSize(new T.Vector3());
   const signsGroup = new T.Group();
   let world: R.World | undefined, nav: NavMesh | undefined, query: NavMeshQuery | undefined;
@@ -360,6 +366,10 @@ export function buildLevel(
     world?.free();
     signsGroup.removeFromParent();
     releaseObject(signsGroup);
+    if (practice) {
+      practice.root.removeFromParent();
+      releaseObject(practice.root);
+    }
   };
   try {
     let authoredSpawn: T.Vector3 | undefined,
@@ -368,7 +378,7 @@ export function buildLevel(
       patrols = new Map<number, { order: number; p: T.Vector3 }[]>();
     const airEnds: T.Vector3[] = [];
     const signs: { pos: T.Vector3; text: string; size: number }[] = [];
-    placement.traverse((obj) => {
+    if (!practice) placement.traverse((obj) => {
       const d = obj.userData,
         p = obj.getWorldPosition(new T.Vector3());
       if (d.vaoLivre === 'spawn') {
@@ -389,7 +399,7 @@ export function buildLevel(
         });
     });
     const cuttable: T.Mesh[] = [];
-    placement.traverseVisible(node => {
+    if (!practice) placement.traverseVisible(node => {
       if (!structuralMesh(node) || node instanceof T.InstancedMesh || Array.isArray(node.material)) return;
       for (let parent: T.Object3D | null = node; parent; parent = parent.parent) {
         if (parent.userData.recortavel === undefined) continue;
@@ -397,7 +407,11 @@ export function buildLevel(
         break;
       }
     });
-    const { positions, indices } = geometryData(placement);
+    if (practice) {
+      model.add(practice.root);
+      practice.root.updateWorldMatrix(true, true);
+    }
+    const { positions, indices } = geometryData(placement, false, false, practice?.root);
     world = new R.World({ x: 0, y: -24, z: 0 });
     world.timestep = FIXED;
     const terrain = world.createCollider(
@@ -406,13 +420,15 @@ export function buildLevel(
     world.step();
     const storeySpawn = mapPoint ? minimapSpawn(scene, world, terrain, mapPoint, storeyId)
       : storeyId === undefined ? undefined : ifcStoreySpawn(scene, world, terrain, storeyId);
-    ({ nav, query } = navigation(positions, indices, dim));
+    if (!practice) ({ nav, query } = navigation(positions, indices, dim));
     const start = authoredSpawn && safeFloor(world, authoredSpawn, terrain);
     const manual = preferredSpawn && safeFloor(world, preferredSpawn, terrain);
-    const spawn = storeySpawn ?? previousLayout?.spawn ??
-      (manual || start || autoSpawn(world, terrain, positions, indices, box, query));
+    const practiceSpawn = practice && safeFloor(world, practice.spawn, terrain);
+    if (practice && !practiceSpawn) throw Error('O ponto inicial do treino não está livre.');
+    const spawn = practiceSpawn || (storeySpawn ?? previousLayout?.spawn ??
+      (manual || start || autoSpawn(world, terrain, positions, indices, box, query)));
     const authored = !!start && relays.length > 0;
-    const layout: Layout = previousLayout ??
+    const layout: Layout = practice ? { spawn, yaw: 0, relays: [practice.relay], patrols: [] } : previousLayout ??
       (authored
         ? {
             spawn,
@@ -479,6 +495,7 @@ export function buildLevel(
       title: scene.title,
       original: asset.original,
       spawnAccepted: !!storeySpawn || !preferredSpawn || !!manual,
+      practice,
       dispose,
     };
   } catch (err) {
