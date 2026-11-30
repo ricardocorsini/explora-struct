@@ -37,6 +37,8 @@ Abra **http://127.0.0.1:4173** em um navegador desktop com WebGL 2 e aceleraçã
 
 ## Primeira partida
 
+Se for sua primeira visita à **Estação Maré**, escolha **Tutorial da Estação Maré** no menu principal. No treino do cais, atravesse o vão, agarre e suba pela borda, lance e recolha o drone e ative um relé. As dicas acompanham o último dispositivo que você usou. Pause com **Esc** ou **Options/Menu** para continuar, reiniciar ou pular o tutorial. Você pode revisitá-lo pelo menu. O treino não altera o dano, o ponto de partida nem os recordes do Desafio.
+
 No menu, abra **Personagem** para ver o **Piloto de exploração** e a **Inspetora de campo** em 3D. Arraste o modelo ou use **Girar modelo** para ver o equipamento de costas. **Usar personagem** salva a escolha neste dispositivo. **Voltar** descarta a prévia. Os dois usam os mesmos comandos e podem jogar na Estação Maré e nos seus modelos IFC ou GLB.
 
 - **Desafio**. Ative os três relés âmbar com o emissor de pulso. Aproxime-se a cerca de 11 m, mire no cristal e dispare. Os relés ativados ficam verdes. Um disparo também desativa temporariamente uma sentinela terrestre. Três contatos custam a energia do personagem e o levam ao ponto de retorno.

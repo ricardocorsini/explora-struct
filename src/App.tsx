@@ -39,6 +39,7 @@ import { formatTime } from './game/records';
 import { ImportDialog } from './ImportDialog';
 import { InspectionPanel } from './InspectionPanel';
 import { Minimap } from './Minimap';
+import { TutorialDialog, TutorialHud } from './Tutorial';
 import { initialView, type View } from './game/types';
 import './style.css';
 
@@ -222,7 +223,7 @@ function App() {
       onDrop={(e) => {
         e.preventDefault();
         const f = e.dataTransfer.files[0];
-        if (f && (isMenu || v.phase === 'paused' || v.phase === 'import' || (directInspection && !v.busy)) && !help)
+        if (f && !v.tutorial && (isMenu || v.phase === 'paused' || v.phase === 'import' || (directInspection && !v.busy)) && !help)
           void game.current?.open(f);
       }}
     >
@@ -308,6 +309,9 @@ function App() {
                 <span>Jogar</span>
                 <ArrowRight className="right-icon" />
               </button>
+              {v.original && <button data-pad className="secondary" onClick={() => void game.current?.startTutorial()}>
+                <Flag /> <span>Tutorial da Estação Maré</span>
+              </button>}
               <button data-pad className="secondary" onClick={openFile}>
                 <FolderOpen />
                 <span>Abrir modelo</span>
@@ -386,7 +390,11 @@ function App() {
         <PilotSelector game={game.current} selected={v.previewPilot} />
       )}
       {v.phase === 'inspecting' && game.current && <InspectionPanel game={game.current} view={v} onPick={openFile} />}
-      {isPlay && (
+      {isPlay && v.tutorial && v.tutorial !== 'complete' && (
+        <TutorialHud step={v.tutorial} pad={v.tutorialPad} climbing={v.ledge === 'climbing'} locked={v.locked}
+          onPause={() => game.current?.pause()} />
+      )}
+      {isPlay && !v.tutorial && (
         <>
           <div className="hud-top">
             <div className="hud-player">
@@ -484,15 +492,6 @@ function App() {
               ) : <strong>{v.pad ? '→' : '2'} · Equipar recorte</strong>}
             </div>
           )}
-          {v.tool && !v.flying && !v.ledge && (
-            <div className={'crosshair ' + (v.aim ? 'aim ' : '') + (v.target ? 'target' : '')}>
-              <i />
-              <i />
-              <i />
-              <i />
-              <b />
-            </div>
-          )}
           {v.ledge ? (
             <div className="hud-foot" role="status">
               {v.ledge === 'climbing' ? <span>Subindo na laje…</span> : (
@@ -536,6 +535,11 @@ function App() {
           </div>}
         </>
       )}
+      {isPlay && v.tool && !v.flying && !v.ledge && (
+        <div aria-hidden="true" className={'crosshair ' + (v.aim ? 'aim ' : '') + (v.target ? 'target' : '')}>
+          <i /><i /><i /><i /><b />
+        </div>
+      )}
       {v.phase === 'placing' && (
         <>
           <div className="place-cross">+</div>
@@ -553,7 +557,11 @@ function App() {
           </section>
         </>
       )}
-      {isOverlay && !help && (
+      {v.tutorial && (v.phase === 'paused' || v.phase === 'tutorial-complete') && (
+        <TutorialDialog complete={v.phase === 'tutorial-complete'} onResume={() => game.current?.resume()}
+          onRestart={() => game.current?.restartTutorial()} onLeave={() => game.current?.menu()} />
+      )}
+      {isOverlay && !help && !v.tutorial && (
         <div className="overlay">
           <section
             className="dialog pause-card"

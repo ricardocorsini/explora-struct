@@ -814,6 +814,37 @@ kbd {
   text-align: center;
 }
 .world-marker.scanned i { border-color: #83eed5; flex-shrink: 0; }
+.tutorial-hud {
+  position: absolute;
+  top: clamp(8px, 3.5vh, 26px);
+  left: 3%;
+  width: min(345px, 94%);
+  padding: 10px 14px 13px;
+  background: #112a2cee;
+  border: 1px solid #e8c47768;
+  border-radius: 7px;
+  box-shadow: 0 4px 18px #0a191844;
+  pointer-events: none;
+}
+.tutorial-hud header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tutorial-hud header button { pointer-events: auto; flex: none; width: auto; gap: 4px; padding: 0 6px; }
+.tutorial-hud header button svg { width: 14px; }
+.tutorial-hud header kbd { font-size: 10px; }
+.tutorial-steps { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin: 8px 0; }
+.tutorial-steps i { height: 3px; border-radius: 2px; background: #dae6df40; }
+.tutorial-steps .done { background: #83e6ce; }
+.tutorial-steps .current { background: var(--amber); }
+.tutorial-count { font-size: 11px; font-weight: 700; color: var(--amber); }
+.tutorial-hud h2 { font: 700 24px/1 'Barlow Condensed', sans-serif; margin: 2px 0 4px; }
+.tutorial-hud p { font-size: 14px; line-height: 1.42; color: #e1eae4; margin: 0; }
+.tutorial-hud kbd { font-size: inherit; padding: 0 4px; box-decoration-break: clone; }
+.tutorial-dialog { max-height: 92vh; overflow-y: auto; }
+@media (max-height: 460px) {
+  .tutorial-hud { width: min(310px, 65%); padding: 6px 9px 8px; }
+  .tutorial-hud header button { height: 31px; }
+  .tutorial-hud h2 { font-size: 20px; }
+  .tutorial-hud p { font-size: 12px; }
+}
 .place-cross {
   font: 24px monospace;
   text-shadow: 0 1px 3px black;

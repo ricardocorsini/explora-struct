@@ -11,6 +11,7 @@ import { LandingDust } from './landing-dust';
 
 const clamp = T.MathUtils.clamp,
   Y = new T.Vector3(0, 1, 0);
+export type MovementAction = 'jumped' | 'grabbed' | 'climbed' | 'released';
 export class Player {
   readonly actor = avatar();
   readonly scout: ScoutDrone;
@@ -186,14 +187,18 @@ export class Player {
     this.advanceWorld();
     return true;
   }
-  step(dt: number, input?: Input) {
+  step(dt: number, input?: Input): MovementAction | undefined {
     const speed = this.aiming ? 3.15 : input?.run ? 7.45 : 4.45;
     const moveX = input?.moveX ?? 0,
       moveZ = input?.moveZ ?? 0;
     const x = moveX * Math.cos(this.yaw) + moveZ * Math.sin(this.yaw);
     const z = moveX * Math.sin(this.yaw) - moveZ * Math.cos(this.yaw);
     this.grabCooldown = Math.max(0, this.grabCooldown - dt);
-    if (this.ledge && this.stepLedge(dt, input, x, z)) return;
+    let action: MovementAction | undefined;
+    if (this.ledge) {
+      if (this.stepLedge(dt, input, x, z)) return this.ledge ? undefined : 'climbed';
+      action = 'released';
+    }
     const previousSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     const alignedSpeed =
       previousSpeed > 0.01
@@ -221,6 +226,7 @@ export class Player {
       this.grounded = false;
       this.jumping = true;
       this.audio.play('jump');
+      action = 'jumped';
     } else if (this.jumping && !input?.jumpHeld && this.velocity.y > 3.4) {
       this.velocity.y = 3.4;
       this.jumping = false;
@@ -299,7 +305,7 @@ export class Player {
         this.sight = this.dashFocus = null;
         this.aiming = this.jumping = false;
         this.audio.play('grab');
-        return;
+        return 'grabbed';
       }
     }
     if (this.weaponRaised || Math.hypot(x, z) > 0.05) {
@@ -307,6 +313,7 @@ export class Player {
       const diff = Math.atan2(Math.sin(angle - this.heading), Math.cos(angle - this.heading));
       this.heading += diff * (1 - Math.exp(-dt * 17));
     }
+    return action;
   }
   pose(alpha: number, dt: number, t: number) {
     const visual = this.actor.root;

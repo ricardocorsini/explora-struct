@@ -279,6 +279,7 @@ export class Input {
         this.lastY = e.clientY;
         // Alguns sistemas emitem um deslocamento de tela inteira ao capturar o ponteiro.
         if (locked && (Math.abs(dx) > 180 || Math.abs(dy) > 180)) return;
+        if (phase === 'playing' && (dx || dy) && e.pointerType !== 'touch') this.padActive = false;
         if (
           this.initial &&
           Math.hypot(e.clientX - this.initial[0], e.clientY - this.initial[1]) > 4
@@ -373,6 +374,7 @@ export class Input {
       const lost = this.controller && !id;
       this.previous = [];
       this.controller = id;
+      if (lost) this.padActive = false;
       this.hooks.connected(!!pad);
       if (lost && this.hooks.phase() === 'playing') this.hooks.pause();
     }

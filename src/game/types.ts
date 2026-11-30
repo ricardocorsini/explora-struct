@@ -11,8 +11,9 @@ import { initialInspectionViews, type InspectionViewsState } from './inspection-
 import { initialMinimap, type MinimapState } from './minimap';
 import type { IfcPieceDetails, IfcSpatialIndex } from '../import/ifc-data';
 import { allIfc, type IfcFilters } from './ifc-tree';
+import type { TutorialProgress } from './tutorial';
 export type Phase =
-  'pilots' | 'import' | 'loading' | 'menu' | 'playing' | 'paused' | 'inspecting' | 'won' | 'lost' | 'placing' | 'fatal';
+  'pilots' | 'import' | 'loading' | 'menu' | 'playing' | 'paused' | 'inspecting' | 'won' | 'lost' | 'placing' | 'tutorial-complete' | 'fatal';
 export type Mode = 'game' | 'tour';
 export type ImportAction = 'inspect' | 'play' | 'menu';
 export type CutSize = 'drone' | 'pilot';
@@ -31,6 +32,8 @@ export interface View {
   importInfo: ImportInfo | null;
   adjustingUnits: boolean;
   mode: Mode;
+  tutorial: TutorialProgress | null;
+  tutorialPad: boolean;
   gameReady: boolean;
   inspectionEntry: 'model' | 'walk';
   inspectionPreset: InspectionPreset;
@@ -85,6 +88,8 @@ export const initialView: View = {
   importInfo: null,
   adjustingUnits: false,
   mode: 'game',
+  tutorial: null,
+  tutorialPad: false,
   gameReady: false,
   inspectionEntry: 'model',
   inspectionPreset: 'perspective',
