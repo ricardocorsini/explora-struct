@@ -68,7 +68,7 @@ jobs:
           if-no-files-found: error
 
   draft:
-    name: Preparar release em rascunho
+    name: Preparar distribuição no GitHub
     needs: [web, desktop]
     if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
@@ -90,6 +90,11 @@ jobs:
           test -s "$notes" || exit 0
           if [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
             if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- "$notes"; then exit 0; fi
+            approval=".github/release-notes/$tag.publish"
+            if [[ -f "$approval" && "$(cat "$approval")" == "$tag" ]] && \
+               [[ "$(git diff --name-only --diff-filter=A "$BEFORE" "$GITHUB_SHA" -- "$approval")" == "$approval" ]]; then
+              echo 'publish=true' >> "$GITHUB_OUTPUT"
+            fi
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
@@ -115,3 +120,26 @@ jobs:
           else
             gh release create "$TAG" pacotes/* --target "$GITHUB_SHA" --title "$title" --notes-file "$notes" --draft
           fi
+      - name: Publicar versão autorizada após conferir os pacotes
+        if: steps.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          state=$(gh release view "$TAG" --json isDraft,targetCommitish)
+          if [[ "$(jq -r '.isDraft' <<< "$state")" == false ]]; then exit 0; fi
+          jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha' <<< "$state" >/dev/null
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$GITHUB_SHA"
+          fi
+          verified=$(mktemp -d)
+          version=${TAG#v}
+          gh release download "$TAG" --dir "$verified" \
+            --pattern SHA256SUMS.txt \
+            --pattern "ExploraStruct_${version}_amd64.AppImage" \
+            --pattern "ExploraStruct_${version}_x64-setup.exe" \
+            --pattern "ExploraStruct_${version}_web-offline.zip"
+          cmp pacotes/SHA256SUMS.txt "$verified/SHA256SUMS.txt"
+          (cd "$verified" && sha256sum --check --strict SHA256SUMS.txt)
+          gh release edit "$TAG" --draft=false --latest

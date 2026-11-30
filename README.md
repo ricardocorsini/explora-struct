@@ -1,6 +1,6 @@
 # ExploraStruct
 
-Jogo 3D do OpenStruct para percorrer estruturas em terceira pessoa e pilotar um drone. Abra seu próprio modelo IFC ou GLB ou comece pela **Estação Maré**, primeira fase da campanha **Vão Livre**. A fase leva o personagem do cais à galeria e ao mirante da grua.
+Visualizador 3D e jogo de exploração do OpenStruct. Abra um modelo IFC ou GLB para inspecionar, medir e anotar ou percorra a estrutura em terceira pessoa e com o drone. Para jogar sem importar um modelo, comece pela **Estação Maré**, primeira fase da campanha **Vão Livre**, do cais à galeria e ao mirante da grua.
 
 <img src="public/explorastruct-lina-bo-bardi.webp" width="192" height="192" alt="Lina Bo Bardi e o vão livre do MASP, na arte do ExploraStruct" />
 
@@ -17,7 +17,7 @@ Abra o endereço indicado pelo Vite. O comando gera a Estação Maré a partir d
 
 ## Distribuições
 
-Cada release reúne um instalador por usuário para Windows x64, uma AppImage para Linux x86_64 e um ZIP para jogar offline em um navegador com WebGL 2. Os arquivos de uma versão publicada ficam em [Releases](https://github.com/ricardocorsini/explora-struct/releases). A primeira versão preparada é a **0.3.0**.
+O **ExploraStruct 0.4.0** tem um instalador por usuário para Windows x64, uma AppImage para Linux x86_64 e um ZIP para jogar offline em um navegador com WebGL 2. Consulte os [downloads da versão](https://github.com/ricardocorsini/explora-struct/releases/tag/v0.4.0) e as [notas da 0.4.0](.github/release-notes/v0.4.0.md).
 
 Para usar o ZIP de navegador, extraia **a pasta inteira**. No Linux, abra um terminal na pasta extraída e execute:
 
@@ -172,6 +172,6 @@ O menu e o HUD usam React e TypeScript. O leitor web-ifc roda em um Web Worker e
 
 O diretório `src-tauri` contém o projeto desktop Tauri 2. Com os pré-requisitos de Rust e da plataforma instalados, use `npm run desktop:dev` para desenvolver em janela nativa ou `npm run desktop:build` para gerar o pacote local. O fluxo de distribuição usa a mesma revisão do código para os três pacotes. [Pré-requisitos do Tauri](https://v2.tauri.app/start/prerequisites/)
 
-As notas versionadas ficam em [`.github/release-notes`](.github/release-notes). Ao adicionar ou alterar a nota correspondente à versão na `master`, o GitHub Actions testa o jogo, compila os três pacotes e reúne os arquivos e suas somas SHA-256 em uma release em rascunho. A publicação é manual no GitHub. O fluxo também pode ser executado pela aba Actions.
+As notas versionadas ficam em [`.github/release-notes`](.github/release-notes). Ao adicionar ou alterar a nota correspondente à versão na `master`, o GitHub Actions testa o jogo, compila os três pacotes e reúne os arquivos e suas somas SHA-256 em uma release em rascunho. Por padrão, a publicação é manual no GitHub. Para autorizar a publicação de uma versão específica no mesmo push da nota, adicione `.github/release-notes/vX.Y.Z.publish` contendo apenas `vX.Y.Z`. Nesse caso, o fluxo verifica a revisão e as somas dos pacotes anexados antes de publicar. Executar o fluxo pela aba Actions não autoriza a publicação.
 
 Os créditos e as licenças dos componentes de terceiros distribuídos estão em [`public/TERCEIROS.txt`](public/TERCEIROS.txt).

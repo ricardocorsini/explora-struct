@@ -1,6 +1,6 @@
 [package]
 name = "explora-struct"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "ExploraStruct, jogo 3D em estruturas de concreto"
 
